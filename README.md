@@ -1,4 +1,10 @@
 openfaas-lambda-utils
 ========================
+This is the code repository containing python library: openfaas-lambda-utils
 
-TODO
+## Installation
+
+Installation:
+```bash
+   sudo python setup.py install
+```
