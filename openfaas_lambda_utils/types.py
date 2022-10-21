@@ -12,12 +12,12 @@ __copyright__ = "Copyright (C) 2022 ACK CYFRONET AGH"
 __license__ = "This software is released under the MIT license cited in LICENSE.txt"
 
 import sys
-from typing import Generic, Literal, List, TypeVar
+from typing import Any, Dict, Generic, Literal, List, Optional, TypeVar
 
 if sys.version_info < (3, 11):
-    from typing_extensions import TypedDict    
+    from typing_extensions import NotRequired, TypeAlias, TypedDict
 else:
-    from typing import TypedDict    
+    from typing import NotRequired, TypeAlias, TypedDict    
 
 
 class JobBatchRequestCtx(TypedDict):
@@ -35,33 +35,53 @@ class JobBatchRequest(TypedDict, Generic[A]):
     argsBatch: List[A]
 
 
+FileType: TypeAlias = Literal["REG", "DIR", "SYMLNK"]
+ProtectionFlag: TypeAlias = Literal["data_protection", "metadata_protection"]
+
+
 class Dataset(TypedDict):
-    state: Literal["attached", "detached", "detached"]
+    state: Literal["attached", "detached"]
     datasetId: str
-    parentId: str
+    parentId: Optional[str]
     rootFileId: str
-    rootFileType: Literal["REG", "DIR", "SYMLINK"]
+    rootFileType: FileType
     rootFilePath: str
     rootFileDeleted: bool
-    protectionFlags: Literal["data_protection", "metadata_protection"]
-    effectiveProtectionFlags: Literal["data_protection", "metadata_protection"]
+    protectionFlags: List[ProtectionFlag]
+    effectiveProtectionFlags: List[ProtectionFlag]
     creationTime: int
     archiveCount: int
 
 
 class File(TypedDict):
     name: str
-    type: Literal["REG", "DIR", "SYMLINK"]
+    type: FileType
     mode: int
-    size: int
+    size: Optional[int]
     atime: int
     mtime: int
     ctime: int
     owner_id: str
     file_id: str
-    parent_id: str
+    parent_id: Optional[str]
+    provider_id: str
     storage_user_id: str
     storage_group_id: str
     shares: List[str]
     hardlinks_count: int
     index: str
+
+
+Object: TypeAlias = Dict[str, Any]
+
+
+class Range(TypedDict):
+    end: int
+    start: NotRequired[int]
+    step: NotRequired[int]
+
+
+class TimeSeriesMeasurement(TypedDict):
+    tsName: str
+    timestamp: int
+    value: float
