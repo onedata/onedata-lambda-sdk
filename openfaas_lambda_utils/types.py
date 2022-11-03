@@ -1,11 +1,4 @@
-#!/usr/bin/env python3
-
-"""
-A python library which contains typed classes which should be used 
-as guidelines for users wanting to write lambdas which can be later used 
-for creating tasks in atm workflows.
-
-"""
+"""This module defines JSON models available in automation OpenFaaS lambdas."""
 
 __author__ = "Rafał Widziszewski"
 __copyright__ = "Copyright (C) 2022 ACK CYFRONET AGH"
@@ -78,7 +71,7 @@ class AtmTimeSeriesMeasurement(TypedDict):
 
 
 ##===================================================================
-## Job related data types
+## Job specific automation data types
 ##===================================================================
 
 
