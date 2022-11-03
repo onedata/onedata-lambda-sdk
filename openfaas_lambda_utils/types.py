@@ -12,34 +12,24 @@ __copyright__ = "Copyright (C) 2022 ACK CYFRONET AGH"
 __license__ = "This software is released under the MIT license cited in LICENSE.txt"
 
 import sys
-from typing import Any, Dict, Generic, Literal, List, Optional, TypeVar
+from typing import Any, Dict, Generic, Literal, List, Optional, TypeVar, Union
 
 if sys.version_info < (3, 11):
     from typing_extensions import NotRequired, TypeAlias, TypedDict
 else:
-    from typing import NotRequired, TypeAlias, TypedDict    
+    from typing import NotRequired, TypeAlias, TypedDict
 
 
-class JobBatchRequestCtx(TypedDict):
-    heartbeatUrl: str
-    oneproviderDomain: str
-    accessToken: str
-    timeoutSeconds: int
-
-
-A = TypeVar("A", bound=TypedDict)
-
-
-class JobBatchRequest(TypedDict, Generic[A]):
-    ctx: JobBatchRequestCtx
-    argsBatch: List[A]
+##===================================================================
+## Basic automation data types
+##===================================================================
 
 
 FileType: TypeAlias = Literal["REG", "DIR", "SYMLNK"]
 ProtectionFlag: TypeAlias = Literal["data_protection", "metadata_protection"]
 
 
-class Dataset(TypedDict):
+class AtmDataset(TypedDict):
     state: Literal["attached", "detached"]
     datasetId: str
     parentId: Optional[str]
@@ -53,7 +43,7 @@ class Dataset(TypedDict):
     archiveCount: int
 
 
-class File(TypedDict):
+class AtmFile(TypedDict):
     name: str
     type: FileType
     mode: int
@@ -72,16 +62,47 @@ class File(TypedDict):
     index: str
 
 
-Object: TypeAlias = Dict[str, Any]
+AtmObject: TypeAlias = Dict[str, Any]
 
 
-class Range(TypedDict):
+class AtmRange(TypedDict):
     end: int
     start: NotRequired[int]
     step: NotRequired[int]
 
 
-class TimeSeriesMeasurement(TypedDict):
+class AtmTimeSeriesMeasurement(TypedDict):
     tsName: str
     timestamp: int
     value: float
+
+
+##===================================================================
+## Job related data types
+##===================================================================
+
+
+class AtmException(TypedDict):
+    exception: AtmObject
+
+
+class AtmJobBatchRequestCtx(TypedDict):
+    heartbeatUrl: str
+    oneproviderDomain: str
+    accessToken: str
+    timeoutSeconds: int
+
+
+A = TypeVar("A")
+
+
+class AtmJobBatchRequest(TypedDict, Generic[A]):
+    ctx: AtmJobBatchRequestCtx
+    argsBatch: List[A]
+
+
+R = TypeVar("R")
+
+
+class AtmJobBatchResponse(TypedDict, Generic[R]):
+    resultsBatch: List[Union[AtmException, R]]
