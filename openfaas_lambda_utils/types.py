@@ -12,7 +12,7 @@ __copyright__ = "Copyright (C) 2022 ACK CYFRONET AGH"
 __license__ = "This software is released under the MIT license cited in LICENSE.txt"
 
 import sys
-from typing import Any, Dict, Generic, Literal, List, Optional, TypeVar, Union
+from typing import Any, Callable, Dict, Generic, Literal, List, Optional, TypeVar, Union
 
 if sys.version_info < (3, 11):
     from typing_extensions import NotRequired, TypeAlias, TypedDict
@@ -80,6 +80,9 @@ class AtmTimeSeriesMeasurement(TypedDict):
 ##===================================================================
 ## Job related data types
 ##===================================================================
+
+
+AtmHeartbeatCallback: TypeAlias = Callable[[], None]
 
 
 class AtmException(TypedDict):

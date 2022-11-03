@@ -29,6 +29,7 @@ setup(
         "Operating System :: OS Independent"
     ],
     packages=["openfaas_lambda_utils"],
+    package_data={"openfaas_lambda_utils": ["py.typed"]},
     include_package_data=True,
     install_requires=[]
 )
