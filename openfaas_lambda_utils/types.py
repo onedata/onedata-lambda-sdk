@@ -83,9 +83,9 @@ class AtmException(TypedDict):
 
 
 class AtmJobBatchRequestCtx(TypedDict):
-    heartbeatUrl: str
     oneproviderDomain: str
     accessToken: str
+    heartbeatUrl: str
     timeoutSeconds: int
 
 
