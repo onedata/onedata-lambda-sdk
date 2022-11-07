@@ -4,3 +4,4 @@ openfaas_lambda_utils.egg-info
 __pycache__
 .vscode/
 .idea/
+*.iml

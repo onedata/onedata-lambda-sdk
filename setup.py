@@ -11,7 +11,7 @@ with open(path.join(HERE, 'README.md'), encoding='utf-8') as f:
 setup(
     name="openfaas_lambda_utils",
     version="0.1.0",
-    description="Python Library containing utility functions for writting automation OpenFaaS lambdas",
+    description="Python Library containing utility functions for use in OpenFaaS lambda implementations",
     long_description=long_description,
     long_description_content_type="text/markdown",
     author="Rafał Widziszewski",

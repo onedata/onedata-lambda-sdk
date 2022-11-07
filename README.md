@@ -1,6 +1,6 @@
 openfaas-lambda-utils
 ========================
-This is the code repository containing python library: openfaas-lambda-utils
+Python Library containing utility functions for use in OpenFaaS lambda implementations
 
 ## Installation
 
