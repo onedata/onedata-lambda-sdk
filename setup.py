@@ -1,3 +1,5 @@
+#!/usr/bin/env python
+
 from setuptools import setup
 
 from codecs import open
@@ -11,10 +13,11 @@ with open(path.join(HERE, 'README.md'), encoding='utf-8') as f:
 setup(
     name="openfaas_lambda_utils",
     version="0.1.0",
+    python_requires='>=3.7',
     description="Python Library containing utility functions for use in OpenFaaS lambda implementations",
     long_description=long_description,
     long_description_content_type="text/markdown",
-    author="Rafał Widziszewski",
+    author="Rafal Widziszewski",
     license="MIT",
     classifiers=[
         "Intended Audience :: Developers",
