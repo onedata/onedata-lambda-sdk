@@ -136,7 +136,7 @@ AtmHeartbeatCallback: TypeAlias = Callable[[], None]
 
 
 class AtmException(TypedDict):
-    exception: AtmObject
+    exception: Union[float, str, AtmObject]
 
 
 class AtmJobBatchRequestCtx(TypedDict):
