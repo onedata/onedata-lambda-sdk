@@ -79,7 +79,7 @@ class AtmRange(TypedDict):
     """
     JSON object describing a sequence of integers.
 
-    AtmRange is a sequence if integers produced from the start to end by step.
+    AtmRange is a sequence of integers produced from the start to end by step.
 
     Fields
     --------
@@ -200,7 +200,7 @@ class AtmJobBatchResponse(TypedDict, Generic[R]):
         The length of this list must be equal to the length of 
         the corresponding AtmJobBatchRequest.argsBatch.
         However, if the lambda returns empty results for each job, 
-        the resultsBatch cab be set to None.
+        the resultsBatch can be set to None.
     """
 
     resultsBatch: Optional[List[Optional[Union[AtmException, R]]]]
