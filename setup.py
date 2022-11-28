@@ -7,13 +7,13 @@ from os import path
 
 HERE = path.abspath(path.dirname(__file__))
 
-with open(path.join(HERE, 'README.md'), encoding='utf-8') as f:
+with open(path.join(HERE, "README.md"), encoding="utf-8") as f:
     long_description = f.read()
 
 setup(
     name="openfaas_lambda_utils",
-    version="0.1.0",
-    python_requires='>=3.7',
+    version="0.1.3",
+    python_requires=">=3.7",
     description="Python Library containing utility functions for use in OpenFaaS lambda implementations",
     long_description=long_description,
     long_description_content_type="text/markdown",
@@ -34,5 +34,5 @@ setup(
     packages=["openfaas_lambda_utils"],
     package_data={"openfaas_lambda_utils": ["py.typed"]},
     include_package_data=True,
-    install_requires=[]
+    install_requires=["typing-extensions==4.3.0"]
 )
