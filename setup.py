@@ -11,7 +11,7 @@ with open(path.join(HERE, "README.md"), encoding="utf-8") as f:
     long_description = f.read()
 
 setup(
-    name="openfaas_lambda_utils",
+    name="onedata_lambda_utils",
     version="0.1.3",
     python_requires=">=3.7",
     description="Python Library containing utility functions for use in OpenFaaS lambda implementations",
@@ -31,8 +31,8 @@ setup(
         "Programming Language :: Python :: 3.11",
         "Operating System :: OS Independent"
     ],
-    packages=["openfaas_lambda_utils"],
-    package_data={"openfaas_lambda_utils": ["py.typed"]},
+    packages=["onedata_lambda_utils"],
+    package_data={"onedata_lambda_utils": ["py.typed"]},
     include_package_data=True,
     install_requires=["typing-extensions==4.3.0"]
 )

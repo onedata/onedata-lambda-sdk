@@ -24,7 +24,7 @@ class AtmTimeSeriesMeasurementBuilder:
     >>>
     >>> import pprint
     >>>
-    >>> from openfaas_lambda_utils.stats import AtmTimeSeriesMeasurementBuilder
+    >>> from onedata_lambda_utils.stats import AtmTimeSeriesMeasurementBuilder
     >>>
     >>>
     >>> class FilesProcessed(
