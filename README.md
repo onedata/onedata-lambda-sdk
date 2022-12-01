@@ -1,4 +1,4 @@
-openfaas-lambda-utils
+onedata-lambda-utils
 ========================
 Python Library containing utility functions for use in OpenFaaS lambda implementations
 
