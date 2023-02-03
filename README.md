@@ -6,5 +6,5 @@ Python Library containing utility functions for use in OpenFaaS lambda implement
 
 Installation:
 ```bash
-   sudo python setup.py install
+   python -m pip install onedata_lambda_utils
 ```
