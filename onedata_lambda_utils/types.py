@@ -139,7 +139,10 @@ class AtmException(TypedDict):
     exception: Union[float, str, AtmObject]
 
 
-class AtmJobBatchRequestCtx(TypedDict):
+C = TypeVar("C")
+
+
+class AtmJobBatchRequestCtx(TypedDict, Generic[C]):
     """
     JSON object describing job batch request context.
 
@@ -156,18 +159,21 @@ class AtmJobBatchRequestCtx(TypedDict):
         The target url for sending heartbeats (used, inter alia, by heartbeat_callback).
     timeoutSeconds
         The time interval from last heartbeat after which job batch is marked as failed.
+    config:
+        User defined task configuration.
     """
 
     oneproviderDomain: str
     accessToken: str
     heartbeatUrl: str
     timeoutSeconds: int
+    config: C
 
 
 A = TypeVar("A")
 
 
-class AtmJobBatchRequest(TypedDict, Generic[A]):
+class AtmJobBatchRequest(TypedDict, Generic[A, C]):
     """
     JSON object describing job batch request.
 
@@ -180,7 +186,7 @@ class AtmJobBatchRequest(TypedDict, Generic[A]):
         of a single job (lambda input).
     """
 
-    ctx: AtmJobBatchRequestCtx
+    ctx: AtmJobBatchRequestCtx[C]
     argsBatch: List[A]
 
 
