@@ -12,7 +12,7 @@ with open(path.join(HERE, "README.md"), encoding="utf-8") as f:
 
 setup(
     name="onedata_lambda_utils",
-    version="0.1.1",
+    version="0.1.2",
     python_requires=">=3.7",
     description="Python Library containing utility functions for use in OpenFaaS lambda implementations",
     long_description=long_description,
