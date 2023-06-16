@@ -43,7 +43,7 @@ class AtmDataset(TypedDict):
     archiveCount: int
 
 
-class AtmFile(TypedDict):
+class AtmFile(TypedDict, total=False):
     """
     JSON object describing a file in Onedata filesystem.
 
