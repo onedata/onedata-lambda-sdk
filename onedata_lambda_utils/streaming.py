@@ -32,6 +32,9 @@ class AtmResultStreamer(Generic[T]):
         self.stream_items([item])
 
     def stream_items(self, items: Iterable[T]) -> None:
+        if not items:
+            return
+
         with self._synchronized_context, open(f"/out/{self.result_name}", "a") as f:
             for item in items:
                 json.dump(item, f)
