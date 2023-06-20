@@ -21,16 +21,18 @@ LOG_LEVELS: Final[Dict[str, int]] = {
     "emergency": 0,
 }
 
+DEFAULT_LOG_LEVEL: Final[str] = "info"
+
 
 def normalize_severity(severity: str) -> str:
-    return severity if severity in LOG_LEVELS else "info"
+    return severity if severity in LOG_LEVELS else DEFAULT_LOG_LEVEL
 
 
 def get_log_level() -> str:
     try:
         return normalize_severity(os.environ["ATM_LOG_LEVEL"])
     except:
-        return "info"
+        return DEFAULT_LOG_LEVEL
 
 
 T = TypeVar("T")
@@ -56,4 +58,4 @@ class AtmLogger(AtmResultStreamer[T]):
         try:
             return normalize_severity(item["severity"])
         except:
-            return "info"
+            return DEFAULT_LOG_LEVEL
