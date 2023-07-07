@@ -60,66 +60,34 @@ class AtmLogger(AtmResultStreamer[T]):
         except:
             return DEFAULT_LOG_LEVEL
 
-    def debug(self, log_content):
+    def stream_log(self, severity, log_content):
         self.stream_item(
             {
-                "severity": "debug",
+                "severity": severity,
                 "content": log_content,
             }
         )
+
+    def debug(self, log_content):
+        self.stream_log("debug", log_content)
 
     def info(self, log_content):
-        self.stream_item(
-            {
-                "severity": "info",
-                "content": log_content,
-            }
-        )
+        self.stream_log("info", log_content)
 
     def notice(self, log_content):
-        self.stream_item(
-            {
-                "severity": "notice",
-                "content": log_content,
-            }
-        )
+        self.stream_log("notice", log_content)
 
     def warning(self, log_content):
-        self.stream_item(
-            {
-                "severity": "warning",
-                "content": log_content,
-            }
-        )
+        self.stream_log("warning", log_content)
 
     def error(self, log_content):
-        self.stream_item(
-            {
-                "severity": "error",
-                "content": log_content,
-            }
-        )
+        self.stream_log("error", log_content)
 
     def critical(self, log_content):
-        self.stream_item(
-            {
-                "severity": "critical",
-                "content": log_content,
-            }
-        )
+        self.stream_log("critical", log_content)
 
     def alert(self, log_content):
-        self.stream_item(
-            {
-                "severity": "alert",
-                "content": log_content,
-            }
-        )
+        self.stream_log("alert", log_content)
 
     def emergency(self, log_content):
-        self.stream_item(
-            {
-                "severity": "emergency",
-                "content": log_content,
-            }
-        )
+        self.stream_log("emergency", log_content)
