@@ -16,4 +16,4 @@ Specific `onedata-lambda-utils` releases are intended to be used only with compa
 | Oneprovider version | Compatible python library versions |
 |---------------------|------------------------------------|
 | `21.02.3`+          | `0.2.x`                            |
-| `21.02.2`-          | `0.1.x`                            |
+| `21.02.1 - 21.02.2` | `0.1.x`                            |
