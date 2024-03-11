@@ -5,7 +5,8 @@ __copyright__ = "Copyright (C) 2022 ACK CYFRONET AGH"
 __license__ = "This software is released under the MIT license cited in LICENSE.txt"
 
 import sys
-from typing import Any, Callable, Dict, Generic, List, Literal, Optional, TypeVar, Union
+from typing import (Any, Callable, Dict, Generic, List, Literal, Optional, 
+                    Sequence, TypeVar, Union)
 
 if sys.version_info < (3, 11):
     from typing_extensions import NotRequired, TypeAlias, TypedDict
@@ -248,4 +249,4 @@ class AtmJobBatchResponse(TypedDict, Generic[R]):
         the resultsBatch can be set to None.
     """
 
-    resultsBatch: Optional[List[Optional[Union[AtmException, R]]]]
+    resultsBatch: Optional[Sequence[Optional[Union[AtmException, R]]]]
