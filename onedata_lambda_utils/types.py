@@ -20,6 +20,10 @@ else:
 
 FileType: TypeAlias = Literal["REG", "DIR", "SYMLNK"]
 ProtectionFlag: TypeAlias = Literal["data_protection", "metadata_protection"]
+InheritancePath: TypeAlias = Literal["none", 
+                                     "direct", 
+                                     "ancestor", 
+                                     "direct_and_ancestor"]
 
 
 class AtmDataset(TypedDict):
@@ -49,24 +53,41 @@ class AtmFile(TypedDict, total=False):
 
     Refer to the API specification for more information:
     https://onedata.org/#/home/api/latest/oneprovider?anchor=operation/get_attrs
+
+    NOTE: dynamic fields like `xattr.*` are not typed due to limitations 
+    of typing machinery.    
     """
 
-    name: str
+    fileId: str
+    index: str
     type: FileType
-    mode: int
-    size: Optional[int]
+    activePermissionsType: Literal["posix", "acl"]
+    posixPermissions: str
+    acl: List[Dict]
+    name: str
+    conflictingName: Optional[str]
+    path: str
+    parentFileId: Optional[str] 
+    displayGid: int
+    displayUid: int
     atime: int
     mtime: int
     ctime: int
-    owner_id: str
-    file_id: str
-    parent_id: Optional[str]
-    provider_id: str
-    storage_user_id: str
-    storage_group_id: str
-    shares: List[str]
-    hardlinks_count: int
-    index: str
+    size: Optional[int]
+    isFullyReplicatedLocally: Optional[bool]
+    localReplicationRate: float
+    originProviderId: str
+    directShareIds: List[str] 
+    ownerUserId: str 
+    hardlinkCount: int 
+    symlinkValue: Optional[str]
+    hasCustomMetadata: bool
+    effProtectionFlags: List[ProtectionFlag]
+    effDatasetProtectionFlags: List[ProtectionFlag]
+    effDatasetInheritancePath: InheritancePath 
+    effQosInheritancePath: InheritancePath 
+    aggregateQosStatus: Literal["fulfilled", "pending", "impossible"]
+    archiveRecallRootFileId: Optional[str]
 
 
 AtmObject: TypeAlias = Dict[str, Any]
@@ -133,6 +154,14 @@ class AtmTimeSeriesMeasurement(TypedDict):
 
 
 AtmHeartbeatCallback: TypeAlias = Callable[[], None]
+LogLevel: TypeAlias = Literal["debug", 
+                              "info", 
+                              "notice", 
+                              "warning", 
+                              "error", 
+                              "critical", 
+                              "alert", 
+                              "emergency"]
 
 
 class AtmException(TypedDict):
@@ -148,6 +177,10 @@ class AtmJobBatchRequestCtx(TypedDict, Generic[C]):
 
     Fields
     --------
+    spaceId
+        Id of the space in context of which the workflow is executed.
+    atmWorkflowExecutionId
+        Workflow execution Id.
     oneproviderDomain
         Domain of job scheduling Oneprovider
     accessToken
@@ -159,14 +192,20 @@ class AtmJobBatchRequestCtx(TypedDict, Generic[C]):
         The target url for sending heartbeats (used, inter alia, by heartbeat_callback).
     timeoutSeconds
         The time interval from last heartbeat after which job batch is marked as failed.
-    config:
+    logLevel
+        Level controling the amount of information recorded in audit logs as only logs 
+        with severity equal or higher to this level will be stored. 
+    config
         User defined task configuration.
     """
 
+    spaceId: str
+    atmWorkflowExecutionId: str
     oneproviderDomain: str
     accessToken: str
     heartbeatUrl: str
     timeoutSeconds: int
+    logLevel: LogLevel
     config: C
 
 
