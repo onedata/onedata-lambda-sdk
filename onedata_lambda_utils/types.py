@@ -184,6 +184,8 @@ class AtmJobBatchRequestCtx(TypedDict, Generic[C]):
         Workflow execution Id.
     oneproviderDomain
         Domain of job scheduling Oneprovider
+    oneproviderId
+        Id of job scheduling Oneprovider
     accessToken
         Token used to authorize operations in Onedata.
 
@@ -203,6 +205,7 @@ class AtmJobBatchRequestCtx(TypedDict, Generic[C]):
     spaceId: str
     atmWorkflowExecutionId: str
     oneproviderDomain: str
+    oneproviderId: str
     accessToken: str
     heartbeatUrl: str
     timeoutSeconds: int
