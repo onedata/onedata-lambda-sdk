@@ -183,9 +183,11 @@ class AtmJobBatchRequestCtx(TypedDict, Generic[C]):
     atmWorkflowExecutionId
         Workflow execution Id.
     oneproviderDomain
-        Domain of job scheduling Oneprovider
+        Domain of job scheduling Oneprovider.
     oneproviderId
-        Id of job scheduling Oneprovider
+        Id of job scheduling Oneprovider.
+    onezoneDomain
+        The domain of the Onezone service that manages the Onedata environment.
     accessToken
         Token used to authorize operations in Onedata.
 
@@ -206,6 +208,7 @@ class AtmJobBatchRequestCtx(TypedDict, Generic[C]):
     atmWorkflowExecutionId: str
     oneproviderDomain: str
     oneproviderId: str
+    onezoneDomain: str
     accessToken: str
     heartbeatUrl: str
     timeoutSeconds: int
@@ -223,7 +226,7 @@ class AtmJobBatchRequest(TypedDict, Generic[A, C]):
     Fields
     --------
     ctx
-        Context of job batch request
+        Context of job batch request.
     argsBatch
         List of JSON objects, each carrying arguments 
         of a single job (lambda input).
