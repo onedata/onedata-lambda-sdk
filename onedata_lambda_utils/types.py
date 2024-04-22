@@ -91,6 +91,19 @@ class AtmFile(TypedDict, total=False):
     archiveRecallRootFileId: Optional[str]
 
 
+class AtmGroup(TypedDict):
+    """
+    JSON object describing group.
+
+    Refer to the API specification for more information:
+    https://onedata.org/#/home/api/latest/onezone?anchor=operation/get_group
+    """
+
+    groupId: str
+    name: str
+    type: Literal["organization", "unit", "team", "role_holders"]
+
+
 AtmObject: TypeAlias = Dict[str, Any]
 """
 Generic JSON object
