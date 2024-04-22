@@ -191,6 +191,8 @@ class AtmJobBatchRequestCtx(TypedDict, Generic[C]):
 
     Fields
     --------
+    userId
+        Id of the scheduling user.
     spaceId
         Id of the space in context of which the workflow is executed.
     atmWorkflowExecutionId
@@ -217,6 +219,7 @@ class AtmJobBatchRequestCtx(TypedDict, Generic[C]):
         User defined task configuration.
     """
 
+    userId: str
     spaceId: str
     atmWorkflowExecutionId: str
     oneproviderDomain: str
