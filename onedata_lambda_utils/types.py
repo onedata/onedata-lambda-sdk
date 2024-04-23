@@ -91,6 +91,19 @@ class AtmFile(TypedDict, total=False):
     archiveRecallRootFileId: Optional[str]
 
 
+class AtmGroup(TypedDict):
+    """
+    JSON object describing group.
+
+    Refer to the API specification for more information:
+    https://onedata.org/#/home/api/latest/onezone?anchor=operation/get_group
+    """
+
+    groupId: str
+    name: str
+    type: Literal["organization", "unit", "team", "role_holders"]
+
+
 AtmObject: TypeAlias = Dict[str, Any]
 """
 Generic JSON object
@@ -178,6 +191,8 @@ class AtmJobBatchRequestCtx(TypedDict, Generic[C]):
 
     Fields
     --------
+    userId
+        Id of the scheduling user.
     spaceId
         Id of the space in context of which the workflow is executed.
     atmWorkflowExecutionId
@@ -204,6 +219,7 @@ class AtmJobBatchRequestCtx(TypedDict, Generic[C]):
         User defined task configuration.
     """
 
+    userId: str
     spaceId: str
     atmWorkflowExecutionId: str
     oneproviderDomain: str
