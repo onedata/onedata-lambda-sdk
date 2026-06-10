@@ -1,16 +1,25 @@
-"""This module provides utilities for streaming lambda logs."""
+"""
+Audit logging for lambdas: `AtmLogger`.
+
+A thin layer over a result stream that tags each entry with a severity and drops entries
+below the configured level. Vended by `AtmJobContext.logger(name)`; the runtime builds it
+on the lambda's chosen log stream with the batch's `log_level` and wires it to the shared
+streaming machinery (so it inherits the streamer's thread-safety).
+"""
 
 __author__ = "Bartosz Walkowicz"
-__copyright__ = "Copyright (C) 2023 ACK CYFRONET AGH"
+__copyright__ = "Copyright (C) 2023-2026 Onedata (onedata.org)"
 __license__ = "This software is released under the MIT license cited in LICENSE.txt"
 
+from collections.abc import Callable, Iterable
+from typing import Any, Final
 
-import os
-from typing import Dict, Final, Iterable, TypeVar
+from .streaming import AtmResultStreamer, StreamFlusher
+from .types import AtmObject
 
-from .streaming import AtmResultStreamer
-
-LOG_LEVELS: Final[Dict[str, int]] = {
+# Severity -> numeric level. Higher number == more verbose; a logger keeps entries
+# whose level is at or below its threshold (i.e. of equal-or-higher importance).
+LOG_LEVELS: Final[dict[str, int]] = {
     "debug": 7,
     "info": 6,
     "notice": 5,
@@ -28,66 +37,62 @@ def normalize_severity(severity: str) -> str:
     return severity if severity in LOG_LEVELS else DEFAULT_LOG_LEVEL
 
 
-def get_log_level() -> str:
-    try:
-        return normalize_severity(os.environ["ATM_LOG_LEVEL"])
-    except:
-        return DEFAULT_LOG_LEVEL
+class AtmLogger(AtmResultStreamer[AtmObject]):
+    """A severity-filtered result streamer for `{severity, content}` log entries."""
 
-
-T = TypeVar("T")
-
-
-class AtmLogger(AtmResultStreamer[T]):
-    def __init__(self, *args, **kwargs) -> None:
-        super().__init__(*args, **kwargs)
-
-    def stream_items(self, items: Iterable[T]) -> None:
-        log_level_int = LOG_LEVELS[get_log_level()]
-
-        super().stream_items(
-            [
-                item
-                for item in items
-                if LOG_LEVELS[self._get_item_severity(item)] <= log_level_int
-            ]
+    def __init__(
+        self,
+        *,
+        result_name: str,
+        buffered: bool,
+        flusher: StreamFlusher,
+        heartbeat: Callable[[], None],
+        out_dir: str | None = None,
+        log_level: str = DEFAULT_LOG_LEVEL,
+    ) -> None:
+        super().__init__(
+            result_name=result_name,
+            buffered=buffered,
+            flusher=flusher,
+            heartbeat=heartbeat,
+            out_dir=out_dir,
         )
+        self._threshold = LOG_LEVELS[normalize_severity(log_level)]
+
+    def stream_items(self, items: Iterable[AtmObject]) -> None:
+        kept = [item for item in items if LOG_LEVELS[self._severity_of(item)] <= self._threshold]
+        super().stream_items(kept)
 
     @staticmethod
-    def _get_item_severity(item: T) -> str:
+    def _severity_of(item: AtmObject) -> str:
         try:
             return normalize_severity(item["severity"])
-        except:
+        except (KeyError, TypeError):
             return DEFAULT_LOG_LEVEL
 
-    def stream_log(self, severity, log_content):
-        self.stream_item(
-            {
-                "severity": severity,
-                "content": log_content,
-            }
-        )
+    def log(self, severity: str, content: Any) -> None:
+        self.stream_item({"severity": severity, "content": content})
 
-    def debug(self, log_content):
-        self.stream_log("debug", log_content)
+    def debug(self, content: Any) -> None:
+        self.log("debug", content)
 
-    def info(self, log_content):
-        self.stream_log("info", log_content)
+    def info(self, content: Any) -> None:
+        self.log("info", content)
 
-    def notice(self, log_content):
-        self.stream_log("notice", log_content)
+    def notice(self, content: Any) -> None:
+        self.log("notice", content)
 
-    def warning(self, log_content):
-        self.stream_log("warning", log_content)
+    def warning(self, content: Any) -> None:
+        self.log("warning", content)
 
-    def error(self, log_content):
-        self.stream_log("error", log_content)
+    def error(self, content: Any) -> None:
+        self.log("error", content)
 
-    def critical(self, log_content):
-        self.stream_log("critical", log_content)
+    def critical(self, content: Any) -> None:
+        self.log("critical", content)
 
-    def alert(self, log_content):
-        self.stream_log("alert", log_content)
+    def alert(self, content: Any) -> None:
+        self.log("alert", content)
 
-    def emergency(self, log_content):
-        self.stream_log("emergency", log_content)
+    def emergency(self, content: Any) -> None:
+        self.log("emergency", content)

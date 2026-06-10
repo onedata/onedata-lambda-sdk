@@ -1,30 +1,36 @@
-"""This module defines JSON models available in automation OpenFaaS lambdas."""
+"""
+Public data types for Onedata Automation lambdas: the JSON shapes of Onedata entities a
+handler receives or produces (`AtmFile`, `AtmDataset`, `AtmObject`, …), mirroring the
+public Onedata API, plus `AtmException` (the per-job failure marker).
+"""
 
-__author__ = "Rafał Widziszewski"
-__copyright__ = "Copyright (C) 2022 ACK CYFRONET AGH"
+__author__ = "Bartosz Walkowicz"
+__copyright__ = "Copyright (C) 2022-2026 Onedata (onedata.org)"
 __license__ = "This software is released under the MIT license cited in LICENSE.txt"
 
-import sys
-from typing import (Any, Callable, Dict, Generic, List, Literal, Optional, 
-                    Sequence, TypeVar, Union)
-
-if sys.version_info < (3, 11):
-    from typing_extensions import NotRequired, TypeAlias, TypedDict
-else:
-    from typing import NotRequired, TypeAlias, TypedDict
-
+from typing import Any, Literal, NotRequired, TypedDict
 
 ##===================================================================
 ## Basic automation data types
 ##===================================================================
 
 
-FileType: TypeAlias = Literal["REG", "DIR", "SYMLNK"]
-ProtectionFlag: TypeAlias = Literal["data_protection", "metadata_protection"]
-InheritancePath: TypeAlias = Literal["none", 
-                                     "direct", 
-                                     "ancestor", 
-                                     "direct_and_ancestor"]
+type FileType = Literal["REG", "DIR", "SYMLNK"]
+type ProtectionFlag = Literal["data_protection", "metadata_protection"]
+type InheritancePath = Literal["none", "direct", "ancestor", "direct_and_ancestor"]
+type LogLevel = Literal[
+    "debug",
+    "info",
+    "notice",
+    "warning",
+    "error",
+    "critical",
+    "alert",
+    "emergency",
+]
+
+type AtmObject = dict[str, Any]
+"""Generic JSON object."""
 
 
 class AtmDataset(TypedDict):
@@ -37,13 +43,13 @@ class AtmDataset(TypedDict):
 
     state: Literal["attached", "detached"]
     datasetId: str
-    parentId: Optional[str]
+    parentId: str | None
     rootFileId: str
     rootFileType: FileType
     rootFilePath: str
     rootFileDeleted: bool
-    protectionFlags: List[ProtectionFlag]
-    effectiveProtectionFlags: List[ProtectionFlag]
+    protectionFlags: list[ProtectionFlag]
+    effectiveProtectionFlags: list[ProtectionFlag]
     creationTime: int
     archiveCount: int
 
@@ -55,8 +61,8 @@ class AtmFile(TypedDict, total=False):
     Refer to the API specification for more information:
     https://onedata.org/#/home/api/latest/oneprovider?anchor=operation/get_attrs
 
-    NOTE: dynamic fields like `xattr.*` are not typed due to limitations 
-    of typing machinery.    
+    NOTE: dynamic fields like `xattr.*` are not typed due to limitations
+    of typing machinery.
     """
 
     fileId: str
@@ -64,31 +70,31 @@ class AtmFile(TypedDict, total=False):
     type: FileType
     activePermissionsType: Literal["posix", "acl"]
     posixPermissions: str
-    acl: List[Dict]
+    acl: list[dict]
     name: str
-    conflictingName: Optional[str]
+    conflictingName: str | None
     path: str
-    parentFileId: Optional[str] 
+    parentFileId: str | None
     displayGid: int
     displayUid: int
     atime: int
     mtime: int
     ctime: int
-    size: Optional[int]
-    isFullyReplicatedLocally: Optional[bool]
+    size: int | None
+    isFullyReplicatedLocally: bool | None
     localReplicationRate: float
     originProviderId: str
-    directShareIds: List[str] 
-    ownerUserId: str 
-    hardlinkCount: int 
-    symlinkValue: Optional[str]
+    directShareIds: list[str]
+    ownerUserId: str
+    hardlinkCount: int
+    symlinkValue: str | None
     hasCustomMetadata: bool
-    effProtectionFlags: List[ProtectionFlag]
-    effDatasetProtectionFlags: List[ProtectionFlag]
-    effDatasetInheritancePath: InheritancePath 
-    effQosInheritancePath: InheritancePath 
+    effProtectionFlags: list[ProtectionFlag]
+    effDatasetProtectionFlags: list[ProtectionFlag]
+    effDatasetInheritancePath: InheritancePath
+    effQosInheritancePath: InheritancePath
     aggregateQosStatus: Literal["fulfilled", "pending", "impossible"]
-    archiveRecallRootFileId: Optional[str]
+    archiveRecallRootFileId: str | None
 
 
 class AtmGroup(TypedDict):
@@ -104,12 +110,6 @@ class AtmGroup(TypedDict):
     type: Literal["organization", "unit", "team", "role_holders"]
 
 
-AtmObject: TypeAlias = Dict[str, Any]
-"""
-Generic JSON object
-"""
-
-
 class AtmRange(TypedDict):
     """
     JSON object describing a sequence of integers.
@@ -123,12 +123,12 @@ class AtmRange(TypedDict):
         If step value is positive, end value must be higher than start value.
         Otherwise end value must be lower than start value.
     start
-        Starting value for which the sequence of integers will inclusively start. 
+        Starting value for which the sequence of integers will inclusively start.
         If step value is positive, start value must be lower than end value.
         Otherwise start value must be higher than end value.
         By default, it's set to: 0.
     step
-        Value which specifies the size of incrementation or decremenation.
+        Value which specifies the size of incrementation or decrementation.
         It cannot be equal 0, and by default, it's set to: 1.
 
     Examples
@@ -151,8 +151,8 @@ class AtmTimeSeriesMeasurement(TypedDict):
     """
     JSON object describing time series measurement.
 
-    Time series measurement is a named value-timestamp pair which expresses some property
-    that can be dynamically changing (like file size, network speed, etc.).
+    Time series measurement is a named value-timestamp pair which expresses some
+    property that can be dynamically changing (like file size, network speed, etc.).
     Such measurements can be aggregated within time series stores and
     serve as a data source for GUI charts.
     """
@@ -162,113 +162,10 @@ class AtmTimeSeriesMeasurement(TypedDict):
     value: float
 
 
-##===================================================================
-## Job specific automation data types
-##===================================================================
-
-
-AtmHeartbeatCallback: TypeAlias = Callable[[], None]
-LogLevel: TypeAlias = Literal["debug", 
-                              "info", 
-                              "notice", 
-                              "warning", 
-                              "error", 
-                              "critical", 
-                              "alert", 
-                              "emergency"]
-
-
 class AtmException(TypedDict):
-    exception: Union[float, str, AtmObject]
-
-
-C = TypeVar("C")
-
-
-class AtmJobBatchRequestCtx(TypedDict, Generic[C]):
     """
-    JSON object describing job batch request context.
-
-    Fields
-    --------
-    userId
-        Id of the scheduling user.
-    spaceId
-        Id of the space in context of which the workflow is executed.
-    atmWorkflowExecutionId
-        Workflow execution Id.
-    oneproviderDomain
-        Domain of job scheduling Oneprovider.
-    oneproviderId
-        Id of job scheduling Oneprovider.
-    onezoneDomain
-        The domain of the Onezone service that manages the Onedata environment.
-    accessToken
-        Token used to authorize operations in Onedata.
-
-        Refer to the API specification for more information:
-        https://onedata.org/#/home/documentation/latest/doc/using_onedata/tokens[access-tokens].html
-    heartbeatUrl
-        The target url for sending heartbeats (used, inter alia, by heartbeat_callback).
-    timeoutSeconds
-        The time interval from last heartbeat after which job batch is marked as failed.
-    logLevel
-        Level controling the amount of information recorded in audit logs as only logs 
-        with severity equal or higher to this level will be stored. 
-    config
-        User defined task configuration.
+    Per-job failure marker. Returned in a handler's results list (in place of a result)
+    to fail a single job without failing the whole batch; `run()` passes it through.
     """
 
-    userId: str
-    spaceId: str
-    atmWorkflowExecutionId: str
-    oneproviderDomain: str
-    oneproviderId: str
-    onezoneDomain: str
-    accessToken: str
-    heartbeatUrl: str
-    timeoutSeconds: int
-    logLevel: LogLevel
-    config: C
-
-
-A = TypeVar("A")
-
-
-class AtmJobBatchRequest(TypedDict, Generic[A, C]):
-    """
-    JSON object describing job batch request.
-
-    Fields
-    --------
-    ctx
-        Context of job batch request.
-    argsBatch
-        List of JSON objects, each carrying arguments 
-        of a single job (lambda input).
-    """
-
-    ctx: AtmJobBatchRequestCtx[C]
-    argsBatch: List[A]
-
-
-R = TypeVar("R")
-
-
-class AtmJobBatchResponse(TypedDict, Generic[R]):
-    """
-    JSON object describing job batch response.
-
-    Fields
-    --------
-    resultsBatch
-        List of JSON objects, each carrying results 
-        of a single job (lambda output).
-        Length of a list must be equal to length of corresponding
-        The length of this list must be equal to the length of 
-        the corresponding AtmJobBatchRequest.argsBatch.
-        However, if the lambda returns empty results for each job, 
-        the resultsBatch can be set to None.
-    """
-
-    resultsBatch: Optional[Sequence[Optional[Union[AtmException, R]]]]
+    exception: float | str | AtmObject

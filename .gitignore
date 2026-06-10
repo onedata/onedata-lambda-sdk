@@ -2,6 +2,9 @@ build
 dist
 onedata_lambda_utils.egg-info
 __pycache__
+.venv/
+.ruff_cache/
+.mypy_cache/
 .vscode/
 .idea/
 *.iml
