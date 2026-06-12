@@ -1,10 +1,13 @@
 """
-The handler API: the per-job unit (`AtmJob`) and the shared batch context
-(`AtmJobContext`) -- what a handler signs against.
+The handler API: the per-job unit (`Job`), the shared batch context (`JobContext`), and
+the failure signal (`JobException`) -- what a handler signs against.
+
+These are SDK-local authoring abstractions, not the wire contract, so they carry no `Atm`
+prefix (unlike `AtmFile`, `AtmException`, … which mirror what crosses the wire).
 """
 
 __author__ = "Bartosz Walkowicz"
-__copyright__ = "Copyright (C) 2022-2026 Onedata (onedata.org)"
+__copyright__ = "Copyright (C) 2026 Onedata (onedata.org)"
 __license__ = "This software is released under the MIT license cited in LICENSE.txt"
 
 from collections.abc import Callable
@@ -13,14 +16,26 @@ from typing import TYPE_CHECKING
 
 from .types import LogLevel
 
+
 if TYPE_CHECKING:
     from ._wire import AtmJobBatchRequestCtx
-    from .logging import AtmLogger
-    from .streaming import AtmResultStreamer
+    from .logging import Logger
+    from .streaming import ResultStreamer
+
+
+class JobException(Exception):
+    """
+    Raised by a handler to fail a job with a known, message-only error.
+
+    The SDK turns it into an `AtmException` entry carrying just `str(exception)` -- no
+    traceback -- so an expected failure (bad config, a failed REST call)
+    reads cleanly in the results. Any *other* exception is treated as an unexpected bug
+    and reported with a full traceback instead.
+    """
 
 
 @dataclass(frozen=True)
-class AtmJob[A]:
+class Job[A]:
     """
     A single unit of work passed to a handler.
 
@@ -34,7 +49,7 @@ class AtmJob[A]:
     trace_id: str
 
 
-class AtmJobContext[C]:
+class JobContext[C]:
     """
     The shared, per-batch context handed to a handler alongside its jobs.
 
@@ -42,7 +57,7 @@ class AtmJobContext[C]:
     runtime services. Services (`logger(name)`, `heartbeat()`, `result_streamer(name)`)
     are vended by the context rather than imported globally, so they can hook into the
     runtime (heartbeat-on-flush, the shared streaming flusher, dev-mode). They are
-    thread-safe; per-job state must never be stored here -- it travels on `AtmJob`.
+    thread-safe; per-job state must never be stored here -- it travels on `Job`.
 
     There is no default log stream: a lambda picks its stream names itself (and declares
     them in its workflow schema), so `logger(name)` requires the name explicitly -- just
@@ -66,8 +81,8 @@ class AtmJobContext[C]:
         timeout_seconds: int,
         log_level: LogLevel,
         heartbeat: Callable[[], None],
-        result_streamer_factory: "Callable[..., AtmResultStreamer]",
-        logger_factory: "Callable[[str], AtmLogger]",
+        result_streamer_factory: "Callable[..., ResultStreamer]",
+        logger_factory: "Callable[[str], Logger]",
         raw: "AtmJobBatchRequestCtx[C]",
     ) -> None:
         self.config = config
@@ -89,11 +104,11 @@ class AtmJobContext[C]:
         """Signal progress for the current job (throttled by the runtime)."""
         self._heartbeat()
 
-    def result_streamer(self, name: str, *, buffered: bool = True) -> "AtmResultStreamer":
+    def result_streamer(self, name: str, *, buffered: bool = True) -> "ResultStreamer":
         """Open a result/measurement stream by name (buffered by default)."""
         return self._result_streamer_factory(name, buffered=buffered)
 
-    def logger(self, name: str) -> "AtmLogger":
+    def logger(self, name: str) -> "Logger":
         """
         Open an audit-log stream by name, filtered to the batch's log level.
 

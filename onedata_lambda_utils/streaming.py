@@ -16,12 +16,13 @@ import json
 import os
 import threading
 from collections.abc import Callable, Iterable
-from typing import Any
+from typing import Any, Final
 
-OUT_DIR = "/out"
 
-#: How often the background flusher drains buffered items.
-FLUSH_INTERVAL_SEC = 1.0
+OUT_DIR: Final[str] = "/out"
+
+# How often the background flusher drains buffered items.
+FLUSH_INTERVAL_SEC: Final[float] = 1.0
 
 
 class StreamFlusher:
@@ -101,7 +102,7 @@ class StreamFlusher:
         self._flush_once()
 
 
-class AtmResultStreamer[T]:
+class ResultStreamer[T]:
     """
     Streams items to `/out/<result_name>`. Two modes, neither needing a manual flush:
 
@@ -111,7 +112,7 @@ class AtmResultStreamer[T]:
     * **direct** (`buffered=False`) -- writes immediately and heartbeats (throttled) per
       write. Best for low-frequency output or callers doing their own batching.
 
-    Vended by `AtmJobContext.result_streamer(name, *, buffered=...)`; the runtime injects
+    Vended by `JobContext.result_streamer(name, *, buffered=...)`; the runtime injects
     the shared flusher and the heartbeat. Construct directly only in tests.
     """
 

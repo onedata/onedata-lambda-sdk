@@ -1,8 +1,8 @@
 """
-Audit logging for lambdas: `AtmLogger`.
+Audit logging for lambdas: `Logger`.
 
 A thin layer over a result stream that tags each entry with a severity and drops entries
-below the configured level. Vended by `AtmJobContext.logger(name)`; the runtime builds it
+below the configured level. Vended by `JobContext.logger(name)`; the runtime builds it
 on the lambda's chosen log stream with the batch's `log_level` and wires it to the shared
 streaming machinery (so it inherits the streamer's thread-safety).
 """
@@ -14,8 +14,9 @@ __license__ = "This software is released under the MIT license cited in LICENSE.
 from collections.abc import Callable, Iterable
 from typing import Any, Final
 
-from .streaming import AtmResultStreamer, StreamFlusher
+from .streaming import ResultStreamer, StreamFlusher
 from .types import AtmObject
+
 
 # Severity -> numeric level. Higher number == more verbose; a logger keeps entries
 # whose level is at or below its threshold (i.e. of equal-or-higher importance).
@@ -37,7 +38,7 @@ def normalize_severity(severity: str) -> str:
     return severity if severity in LOG_LEVELS else DEFAULT_LOG_LEVEL
 
 
-class AtmLogger(AtmResultStreamer[AtmObject]):
+class Logger(ResultStreamer[AtmObject]):
     """A severity-filtered result streamer for `{severity, content}` log entries."""
 
     def __init__(

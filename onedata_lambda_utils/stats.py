@@ -1,7 +1,7 @@
-"""This module provides utilities for building time series measurements."""
+"""Time-series measurements for lambdas."""
 
 __author__ = "Bartosz Walkowicz"
-__copyright__ = "Copyright (C) 2022 Onedata (onedata.org)"
+__copyright__ = "Copyright (C) 2022-2026 Onedata (onedata.org)"
 __license__ = "This software is released under the MIT license cited in LICENSE.txt"
 
 
@@ -10,11 +10,11 @@ import time
 from .types import AtmTimeSeriesMeasurement
 
 
-class AtmTimeSeriesMeasurementBuilder:
+class TimeSeriesMeasurementBuilder:
     """Base class for time series measurement builders.
 
     In order to create a builder for concrete time series measurement, create
-    a class deriving from AtmTimeSeriesMeasurementBuilder with following
+    a class deriving from TimeSeriesMeasurementBuilder with following
     metadata specified:
     - ts_name - used as exact name of the measurement
     - unit - stored only as metadata and not processed in any way
@@ -23,11 +23,11 @@ class AtmTimeSeriesMeasurementBuilder:
     >>>
     >>> import pprint
     >>>
-    >>> from onedata_lambda_utils.stats import AtmTimeSeriesMeasurementBuilder
+    >>> from onedata_lambda_utils import TimeSeriesMeasurementBuilder
     >>>
     >>>
     >>> class FilesProcessed(
-    >>>     AtmTimeSeriesMeasurementBuilder, ts_name="filesProcessed", unit=None
+    >>>     TimeSeriesMeasurementBuilder, ts_name="filesProcessed", unit=None
     >>> ):
     >>>     pass
     >>>

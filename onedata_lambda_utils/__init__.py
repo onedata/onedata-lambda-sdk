@@ -1,15 +1,21 @@
 """
-Utility library for writing Onedata Automation lambdas.
+SDK for writing Onedata Automation lambdas.
 
-Public surface: the handler API (`AtmJob`, `AtmJobContext`), the Onedata field
-types, and the time-series measurement builder. The contract runtime (`run`) and the
-per-job adapter (`per_job`) are added as the rewrite progresses.
+Public surface: the handler API (`Job`, `JobContext`, `JobException`), the contract
+runtime (`run`, `per_job`), the Onedata wire/contract field types (the `Atm*` names),
+the time-series measurement builder, and the mounted-Oneclient helpers.
+
+Naming convention: `Atm*` marks the Onedata Automation *contract* -- the JSON shapes that
+cross the wire to/from the provider (`AtmFile`, `AtmException`, …). Everything the SDK adds
+purely as authoring ergonomics (`Job`, `JobContext`, `JobException`, `ResultStreamer`,
+`TimeSeriesMeasurementBuilder`, …) is SDK-local and carries no prefix.
 """
 
-from .job import AtmJob, AtmJobContext
-from .perjob import per_job
+from .job import Job, JobContext, JobException
+from .oneclient import mount_point, mounted_file_path
+from .perjob import DEFAULT_MAX_WORKERS, per_job
 from .runtime import run
-from .stats import AtmTimeSeriesMeasurementBuilder
+from .stats import TimeSeriesMeasurementBuilder
 from .types import (
     AtmDataset,
     AtmException,
@@ -24,15 +30,21 @@ from .types import (
     ProtectionFlag,
 )
 
+
 __all__ = [
     # runtime
     "run",
     "per_job",
+    "DEFAULT_MAX_WORKERS",
     # handler API
-    "AtmJob",
-    "AtmJobContext",
+    "Job",
+    "JobContext",
+    "JobException",
+    # mounted Oneclient helpers
+    "mount_point",
+    "mounted_file_path",
+    # wire/contract field types (Atm*)
     "AtmException",
-    # field types
     "AtmObject",
     "AtmDataset",
     "AtmFile",
@@ -44,5 +56,5 @@ __all__ = [
     "InheritancePath",
     "LogLevel",
     # builders
-    "AtmTimeSeriesMeasurementBuilder",
+    "TimeSeriesMeasurementBuilder",
 ]

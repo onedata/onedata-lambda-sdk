@@ -10,6 +10,7 @@ __license__ = "This software is released under the MIT license cited in LICENSE.
 
 from typing import Any, Literal, NotRequired, TypedDict
 
+
 ##===================================================================
 ## Basic automation data types
 ##===================================================================

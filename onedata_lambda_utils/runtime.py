@@ -25,10 +25,12 @@ from typing import Any
 
 import requests
 
-from .job import AtmJob, AtmJobContext
-from .logging import DEFAULT_LOG_LEVEL, AtmLogger
-from .streaming import AtmResultStreamer, StreamFlusher
+from .job import Job, JobContext, JobException
+from .logging import DEFAULT_LOG_LEVEL, Logger
+from .oneclient import ENV_MOUNT_POINT
+from .streaming import ResultStreamer, StreamFlusher
 from .types import LogLevel
+
 
 # --- Environment contract --------------------------------------------------------------
 # Every environment variable this module reads, named in one place so the runtime's
@@ -37,8 +39,9 @@ from .types import LogLevel
 ENV_VERIFY_SSL = "VERIFY_SSL_CERTIFICATES"
 ENV_DEBUG_MODE = "OPENFAAS_FUNCTION_DEBUG_MODE"
 ENV_ONECLIENT_MOUNTED = "ONECLIENT_MOUNTED"
-ENV_ONECLIENT_MOUNT_POINT = "ONECLIENT_MOUNT_POINT"
 ENV_DEV_MODE = "ONEDATA_LAMBDA_DEV"
+# The mount-point env name is owned by `oneclient` (one source of truth shared with the
+# `mounted_file_path` helper handlers use), re-exported here for the mount-wait below.
 
 # Local file the runtime's diagnostics (and any stray handler prints) are redirected to,
 # so they never reach stdout/stderr (which OpenFaaS reads as the response).
@@ -63,6 +66,7 @@ class _OneclientMountError(Exception):
     pass
 
 
+# TODO consider using AtmJobBatchRequest and AtmJobBatchResponse from _wire ??
 def run(handler: Callable[..., Any], raw: str) -> dict[str, Any]:
     """
     Run a batch-level `handle(jobs, ctx)` handler against a raw OpenFaaS request and
@@ -70,7 +74,7 @@ def run(handler: Callable[..., Any], raw: str) -> dict[str, Any]:
 
     Owns everything between the raw request and the handler:
 
-    * parse the request into the per-batch `AtmJobContext` and the `AtmJob` list;
+    * parse the request into the per-batch `JobContext` and the `Job` list;
     * redirect stdout/stderr to /tmp/lambda.out so stray handler prints don't corrupt the
       response, and write the runtime's own lifecycle diagnostics there;
     * deliver the mandatory first heartbeat, then vend a throttled `heartbeat()` service;
@@ -130,6 +134,12 @@ def run(handler: Callable[..., Any], raw: str) -> dict[str, Any]:
         except _OneclientMountError:
             log("error", "Request processing failed to mount Oneclient")
             return {"exception": "Failed to mount Oneclient"}
+        except JobException as ex:
+            # A known, whole-batch failure raised by a (batch-style) handler -- report
+            # just the message, no traceback noise. Per-job failures never reach here:
+            # `@per_job` turns them into AtmException entries inside the results batch.
+            log("error", f"Request processing failed: {ex}")
+            return {"exception": str(ex)}
         except Exception as ex:
             log("error", f"Request processing failed with unexpected exception: {ex}")
             return {"exception": traceback.format_exc()}
@@ -250,7 +260,7 @@ def _await_oneclient_mount(log: DiagLogger) -> None:
         log("info", "This lambda is not using Oneclient")
         return
 
-    mount_point = _get_env(ENV_ONECLIENT_MOUNT_POINT)
+    mount_point = _get_env(ENV_MOUNT_POINT)
     if not mount_point:
         log("error", "Oneclient declared mounted but no mount point given")
         raise _OneclientMountError
@@ -272,18 +282,18 @@ def _build_jobs_and_context(
     heartbeat: Callable[[], None],
     flusher: StreamFlusher,
     log_level: LogLevel,
-) -> tuple[list[AtmJob[Any]], AtmJobContext[Any]]:
+) -> tuple[list[Job[Any]], JobContext[Any]]:
     ctx_wire = request["ctx"]
     jobs = [_build_job(item) for item in request["argsBatch"]]
 
     # One streamer/logger instance per stream name, shared across the batch's jobs (they
     # append to the same /out/<name> through the shared flusher).
-    streamers: dict[str, AtmResultStreamer[Any]] = {}
+    streamers: dict[str, ResultStreamer[Any]] = {}
 
-    def result_streamer_factory(name: str, *, buffered: bool = True) -> AtmResultStreamer[Any]:
+    def result_streamer_factory(name: str, *, buffered: bool = True) -> ResultStreamer[Any]:
         streamer = streamers.get(name)
         if streamer is None:
-            streamer = AtmResultStreamer(
+            streamer = ResultStreamer(
                 result_name=name,
                 buffered=buffered,
                 flusher=flusher,
@@ -292,13 +302,13 @@ def _build_jobs_and_context(
             streamers[name] = streamer
         return streamer
 
-    loggers: dict[str, AtmLogger] = {}
+    loggers: dict[str, Logger] = {}
 
-    def logger_factory(name: str) -> AtmLogger:
+    def logger_factory(name: str) -> Logger:
         # Logs are low-frequency and worth keeping even on a crash -> direct (unbuffered).
         logger = loggers.get(name)
         if logger is None:
-            logger = AtmLogger(
+            logger = Logger(
                 result_name=name,
                 buffered=False,
                 flusher=flusher,
@@ -308,7 +318,7 @@ def _build_jobs_and_context(
             loggers[name] = logger
         return logger
 
-    job_ctx: AtmJobContext[Any] = AtmJobContext(
+    job_ctx: JobContext[Any] = JobContext(
         config=ctx_wire.get("config"),
         user_id=ctx_wire["userId"],
         space_id=ctx_wire["spaceId"],
@@ -327,7 +337,7 @@ def _build_jobs_and_context(
     return jobs, job_ctx
 
 
-def _build_job(item: dict[str, Any]) -> AtmJob[Any]:
+def _build_job(item: dict[str, Any]) -> Job[Any]:
     # trace_id comes from the wire: the framework assigns it per job in a `__meta`
     # envelope. We never fabricate it -- a missing __meta.traceId is a malformed request
     # (top-level exception), so contract drift surfaces instead of being masked. The
@@ -338,7 +348,7 @@ def _build_job(item: dict[str, Any]) -> AtmJob[Any]:
         raise RuntimeError(f"job args missing __meta.traceId: {ex}") from ex
 
     args = {key: value for key, value in item.items() if key != "__meta"}
-    return AtmJob(args=args, trace_id=trace_id)
+    return Job(args=args, trace_id=trace_id)
 
 
 def _get_env(name: str, default: str | None = None) -> str | None:

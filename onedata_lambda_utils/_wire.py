@@ -3,13 +3,13 @@ Internal wire types: the raw JSON shapes exchanged between Oneprovider and a lam
 
 These model the OpenFaaS job-batch request/response protocol verbatim (camelCase, as
 sent on the wire). They are an implementation detail parsed by `run()` and are NOT
-part of the public handler API -- handlers work with `AtmJob` / `AtmJobContext`
-instead (see `types`). The full request context remains reachable as an escape hatch
-via `AtmJobContext.raw`.
+part of the public handler API -- handlers work with `Job` / `JobContext`
+instead (see `job`). The full request context remains reachable as an escape hatch
+via `JobContext.raw`.
 """
 
 __author__ = "Bartosz Walkowicz"
-__copyright__ = "Copyright (C) 2022-2026 Onedata (onedata.org)"
+__copyright__ = "Copyright (C) 2026 Onedata (onedata.org)"
 __license__ = "This software is released under the MIT license cited in LICENSE.txt"
 
 from collections.abc import Sequence
@@ -73,7 +73,7 @@ class AtmJobMeta(TypedDict):
 
 # Functional syntax because `__meta` is a dunder key (a class-body annotation would be
 # name-mangled). Each wire args object also carries the lambda's own argument keys
-# alongside `__meta`; the runtime strips `__meta` off (-> AtmJob.trace_id) and hands the
+# alongside `__meta`; the runtime strips `__meta` off (-> Job.trace_id) and hands the
 # rest to the handler as the job's args.
 AtmJobArgs = TypedDict("AtmJobArgs", {"__meta": AtmJobMeta})
 
