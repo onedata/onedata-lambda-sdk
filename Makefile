@@ -1,20 +1,48 @@
-.PHONY: build publish lint format type-check clean
+.DEFAULT_GOAL := help
+.PHONY: help format format-check static-analysis type-check lint build publish clean
 
-build:
-	uv build
+bold := $(shell tput bold)
+normal := $(shell tput sgr0)
+blue := $(shell tput setaf 4)
 
-publish:
-	uv publish
+define print_target
+	@echo ""
+	@echo "$(blue)$(bold)$@:$(normal)"
+endef
 
-lint:
+# `make help` groups targets by `##@ section` banners and lists each `target: ## description`.
+help:
+	@awk 'BEGIN{FS=":.*## "} /^##@ /{printf "\n%s:\n",substr($$0,5)} /^[a-z][a-zA-Z0-9_-]*:.*## /{printf "  %-20s %s\n",$$1,$$2}' $(MAKEFILE_LIST)
+
+##@ checks
+
+format: ## ruff format + autofix
+	$(call print_target)
+	uv run ruff format .
+	uv run ruff check --fix .
+
+format-check: ## ruff format --check
+	$(call print_target)
+	uv run ruff format --check .
+
+static-analysis: ## ruff check
+	$(call print_target)
 	uv run ruff check .
 
-format:
-	uv run ruff format .
-	uv run ruff check --select I --fix .
-
-type-check:
+type-check: ## mypy
+	$(call print_target)
 	uv run mypy onedata_lambda_utils
 
-clean:
+lint: format-check static-analysis type-check ## format-check + static-analysis + type-check
+	@:
+
+##@ build & release
+
+build: ## uv build (sdist + wheel)
+	uv build
+
+publish: ## uv publish
+	uv publish
+
+clean: ## remove build artifacts
 	rm -rf build dist *.egg-info

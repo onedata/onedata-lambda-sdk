@@ -1,7 +1,7 @@
 [project]
 name = "onedata-lambda-utils"
 version = "1.0.0"
-description = "Utility library (runtime contract, types and services) for writing Onedata Automation lambdas"
+description = "SDK for writing Onedata Automation lambdas"
 readme = "README.md"
 requires-python = ">=3.12"
 license = { file = "LICENSE.txt" }
@@ -43,6 +43,10 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.isort]
+# 2 blank lines after imports, matching automation-examples (shared lambda v3 convention).
+lines-after-imports = 2
 
 [tool.mypy]
 python_version = "3.12"
