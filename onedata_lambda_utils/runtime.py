@@ -8,7 +8,7 @@ produces a batch handler for `run()` lives in `perjob`.
 """
 
 __author__ = "Bartosz Walkowicz"
-__copyright__ = "Copyright (C) 2022-2026 Onedata (onedata.org)"
+__copyright__ = "Copyright (C) 2026 Onedata (onedata.org)"
 __license__ = "This software is released under the MIT license cited in LICENSE.txt"
 
 import json
@@ -21,38 +21,39 @@ import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
-from typing import Any
+from typing import Any, Final
 
 import requests
 
+from ._wire import AtmJobArgs, AtmJobBatchRequest, AtmJobBatchRequestCtx, AtmJobBatchResponse
 from .job import Job, JobContext, JobException
 from .logging import DEFAULT_LOG_LEVEL, Logger
 from .oneclient import ENV_MOUNT_POINT
 from .streaming import ResultStreamer, StreamFlusher
-from .types import LogLevel
+from .types import AtmException
 
 
 # --- Environment contract --------------------------------------------------------------
 # Every environment variable this module reads, named in one place so the runtime's
 # dependency on the environment is visible at a glance. Read via `_get_env` at call time
 # (not import time) so tests and dev-mode can set them per run.
-ENV_VERIFY_SSL = "VERIFY_SSL_CERTIFICATES"
-ENV_DEBUG_MODE = "OPENFAAS_FUNCTION_DEBUG_MODE"
-ENV_ONECLIENT_MOUNTED = "ONECLIENT_MOUNTED"
-ENV_DEV_MODE = "ONEDATA_LAMBDA_DEV"
+ENV_VERIFY_SSL: Final[str] = "VERIFY_SSL_CERTIFICATES"
+ENV_DEBUG_MODE: Final[str] = "OPENFAAS_FUNCTION_DEBUG_MODE"
+ENV_ONECLIENT_MOUNTED: Final[str] = "ONECLIENT_MOUNTED"
+ENV_DEV_MODE: Final[str] = "ONEDATA_LAMBDA_DEV"
 # The mount-point env name is owned by `oneclient` (one source of truth shared with the
 # `mounted_file_path` helper handlers use), re-exported here for the mount-wait below.
 
 # Local file the runtime's diagnostics (and any stray handler prints) are redirected to,
 # so they never reach stdout/stderr (which OpenFaaS reads as the response).
-LAMBDA_OUTPUT_LOG = "/tmp/lambda.out"
+LAMBDA_OUTPUT_LOG: Final[str] = "/tmp/lambda.out"
 
-HEARTBEAT_TIMEOUT_SEC = 10
-FIRST_HEARTBEAT_RETRIES = 10
-FIRST_HEARTBEAT_RETRY_DELAY_SEC = 5
+HEARTBEAT_TIMEOUT_SEC: Final[int] = 10
+FIRST_HEARTBEAT_RETRIES: Final[int] = 10
+FIRST_HEARTBEAT_RETRY_DELAY_SEC: Final[int] = 5
 
-MOUNT_POINT_TIMEOUT_SEC = 120
-MOUNT_POINT_POLL_INTERVAL_SEC = 0.5
+MOUNT_POINT_TIMEOUT_SEC: Final[int] = 120
+MOUNT_POINT_POLL_INTERVAL_SEC: Final[float] = 0.5
 
 #: A runtime diagnostic logger: `log(severity, message)` -> /tmp/lambda.out.
 DiagLogger = Callable[[str, str], None]
@@ -66,8 +67,9 @@ class _OneclientMountError(Exception):
     pass
 
 
-# TODO consider using AtmJobBatchRequest and AtmJobBatchResponse from _wire ??
-def run(handler: Callable[..., Any], raw: str) -> dict[str, Any]:
+def run(
+    handler: Callable[..., Any], raw: str, *, out_dir: str | None = None
+) -> AtmJobBatchResponse[Any] | AtmException:
     """
     Run a batch-level `handle(jobs, ctx)` handler against a raw OpenFaaS request and
     return the response envelope as a dict.
@@ -75,7 +77,7 @@ def run(handler: Callable[..., Any], raw: str) -> dict[str, Any]:
     Owns everything between the raw request and the handler:
 
     * parse the request into the per-batch `JobContext` and the `Job` list;
-    * redirect stdout/stderr to /tmp/lambda.out so stray handler prints don't corrupt the
+    * redirect stdout/stderr to LAMBDA_OUTPUT_LOG so stray handler prints don't corrupt the
       response, and write the runtime's own lifecycle diagnostics there;
     * deliver the mandatory first heartbeat, then vend a throttled `heartbeat()` service;
     * wait for the Oneclient mount when the lambda uses one;
@@ -84,27 +86,32 @@ def run(handler: Callable[..., Any], raw: str) -> dict[str, Any]:
     Never raises for an expected failure: a whole-batch handler error (or a malformed
     request) becomes a top-level `{"exception": ...}`; per-job failures are the
     `AtmException` entries the handler placed in its `{"resultsBatch": ...}`.
+
+    `out_dir` overrides where result/log streams are written (default `/out`); production
+    leaves it unset, tests inject a temp dir (see `testing.run_local`).
     """
-    job_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
     debug_mode = _get_env(ENV_DEBUG_MODE) == "true"
 
     with _redirected_streams():
 
         def log(severity: str, message: str) -> None:
-            _diag_log(job_id, severity, message)
+            _diag_log(batch_id, severity, message)
 
         log("info", "Started request processing")
         if debug_mode:
             log("debug", "Lambda is running in debug mode")
 
         try:
-            request = json.loads(raw)
-            ctx_wire = request["ctx"]
-            log_level = ctx_wire.get("logLevel", DEFAULT_LOG_LEVEL)
-            if log_level == "debug":
+            _await_oneclient_mount(log)
+
+            # Shape assertion, not validation: json.loads returns Any, and malformed input
+            # surfaces as the top-level exception envelope below rather than a type error.
+            request: AtmJobBatchRequest[Any] = json.loads(raw)
+            if debug_mode:
                 log("debug", f"Input: {request}")
 
-            _await_oneclient_mount(log)
+            ctx_wire = request["ctx"]
 
             send_heartbeat = _make_heartbeat_sender(ctx_wire, log)
             # The first heartbeat is mandatory and unconditional: it tells Oneprovider
@@ -112,43 +119,50 @@ def run(handler: Callable[..., Any], raw: str) -> dict[str, Any]:
             log("info", "Sending first heartbeat")
             _deliver_first_heartbeat(send_heartbeat)
 
+            # Narrow the internal sender to the public heartbeat service: the inward API
+            # (JobContext.heartbeat, the streamers, the flusher) is typed `Callable[[], None]`,
+            # while `send_heartbeat` is `(*, force: bool) -> bool`. This adapter hides the
+            # `force=` throttle-bypass (runtime-only, for the first heartbeat) and the success
+            # bool, so neither leaks into the inward-facing contract.
             def heartbeat() -> None:
                 send_heartbeat()
 
-            flusher = StreamFlusher(heartbeat=heartbeat)
+            flusher = StreamFlusher(heartbeat=heartbeat, out_dir=out_dir)
             try:
-                jobs, job_ctx = _build_jobs_and_context(request, heartbeat, flusher, log_level)
+                jobs, job_ctx = _build_jobs_and_context(request, heartbeat, flusher, out_dir)
+
                 log("info", "Calling handler callback")
                 results = handler(jobs, job_ctx)
-                response = {"resultsBatch": results}
-                if log_level == "debug":
+                response: AtmJobBatchResponse[Any] = {"resultsBatch": results}
+                if debug_mode:
                     log("debug", f"Output: {response}")
                 log("info", "Ended request processing")
+
                 return response
             finally:
                 # Drain buffered streams/logs before responding, even on error.
                 flusher.stop()
-        except _FirstHeartbeatError:
-            log("error", "Request processing failed to deliver first heartbeat")
-            return {"exception": "Failed to deliver first heartbeat"}
         except _OneclientMountError:
             log("error", "Request processing failed to mount Oneclient")
-            return {"exception": "Failed to mount Oneclient"}
+            return AtmException(exception="Failed to mount Oneclient")
+        except _FirstHeartbeatError:
+            log("error", "Request processing failed to deliver first heartbeat")
+            return AtmException(exception="Failed to deliver first heartbeat")
         except JobException as ex:
             # A known, whole-batch failure raised by a (batch-style) handler -- report
             # just the message, no traceback noise. Per-job failures never reach here:
             # `@per_job` turns them into AtmException entries inside the results batch.
             log("error", f"Request processing failed: {ex}")
-            return {"exception": str(ex)}
+            return AtmException(exception=str(ex))
         except Exception as ex:
             log("error", f"Request processing failed with unexpected exception: {ex}")
-            return {"exception": traceback.format_exc()}
+            return AtmException(exception=traceback.format_exc())
 
 
 @contextmanager
 def _redirected_streams() -> Iterator[None]:
     """
-    Redirect fd 1/2 to /tmp/lambda.out for the duration of the call.
+    Redirect fd 1/2 to LAMBDA_OUTPUT_LOG for the duration of the call.
 
     OpenFaaS treats anything written to the function's stdout as (part of) the response,
     so accidental `print`s from a handler -- or a library it uses -- would corrupt it.
@@ -162,7 +176,7 @@ def _redirected_streams() -> Iterator[None]:
         yield
         return
 
-    sink = open(LAMBDA_OUTPUT_LOG, "a")
+    sink = open(LAMBDA_OUTPUT_LOG, "a")  # noqa: SIM115 -- manual fd lifecycle (restored in finally)
     saved_stdout_fd = os.dup(sys.stdout.fileno())
     saved_stderr_fd = os.dup(sys.stderr.fileno())
     try:
@@ -174,6 +188,11 @@ def _redirected_streams() -> Iterator[None]:
         sys.stderr.flush()
         os.dup2(saved_stdout_fd, sys.stdout.fileno())
         os.dup2(saved_stderr_fd, sys.stderr.fileno())
+        # `os.dup` above allocated two fresh descriptors; once dup2 has restored fd 1/2 to
+        # point at them, the saved copies are redundant. Close them (and the sink) or we
+        # leak two fds per request -- and run() is called once per request in a long-lived
+        # process, so the leak would accumulate until the fd limit is hit. Closing the
+        # copies does not disturb the just-restored fd 1/2 (independent descriptors).
         os.close(saved_stdout_fd)
         os.close(saved_stderr_fd)
         sink.close()
@@ -181,14 +200,42 @@ def _redirected_streams() -> Iterator[None]:
 
 def _diag_log(job_id: uuid.UUID, severity: str, message: str) -> None:
     # The runtime's own lifecycle trace. In production stdout/stderr are redirected to
-    # /tmp/lambda.out (see _redirected_streams), so this lands there; in dev mode it
+    # LAMBDA_OUTPUT_LOG (see _redirected_streams), so this lands there; in dev mode it
     # stays on the console. Distinct from the audit-log stream a handler writes via
     # ctx.logger(name).
     timestamp = datetime.now().strftime("%m/%d/%Y, %H:%M:%S:%f")
     print(f"[{severity.upper()} {timestamp} {job_id}] {message}", file=sys.stderr)
 
 
-def _make_heartbeat_sender(ctx_wire: dict[str, Any], log: DiagLogger) -> Callable[..., bool]:
+def _await_oneclient_mount(log: DiagLogger) -> None:
+    if _is_dev_mode():
+        log("debug", "Skipping Oneclient mount wait (dev mode)")
+        return
+
+    if _get_env(ENV_ONECLIENT_MOUNTED) != "true":
+        log("info", "This lambda is not using Oneclient")
+        return
+
+    mount_point = _get_env(ENV_MOUNT_POINT)
+    if not mount_point:
+        log("error", "Oneclient declared mounted but no mount point given")
+        raise _OneclientMountError
+
+    log("info", f"This lambda is using Oneclient; mount point: {mount_point}")
+    deadline = time.monotonic() + MOUNT_POINT_TIMEOUT_SEC
+    while time.monotonic() < deadline:
+        if any(os.listdir(mount_point)):
+            log("info", f"Oneclient mounted: {os.listdir(mount_point)}")
+            return
+        time.sleep(MOUNT_POINT_POLL_INTERVAL_SEC)
+
+    log("error", "Did not manage to mount Oneclient")
+    raise _OneclientMountError
+
+
+def _make_heartbeat_sender(
+    ctx_wire: AtmJobBatchRequestCtx[Any], log: DiagLogger
+) -> Callable[..., bool]:
     """
     Build a throttled heartbeat sender returning whether a recent heartbeat is in place.
 
@@ -236,7 +283,9 @@ def _make_heartbeat_sender(ctx_wire: dict[str, Any], log: DiagLogger) -> Callabl
 
         log(
             "warning",
-            f"Failed to send heartbeat: response {response.status_code}: {response.content!r}",
+            f"Failed to send heartbeat due to:\n"
+            f"> response code: {response.status_code}\n"
+            f"> response content: {response.content!r}",
         )
         return False
 
@@ -251,39 +300,14 @@ def _deliver_first_heartbeat(send_heartbeat: Callable[..., bool]) -> None:
     raise _FirstHeartbeatError
 
 
-def _await_oneclient_mount(log: DiagLogger) -> None:
-    if _is_dev_mode():
-        log("debug", "Skipping Oneclient mount wait (dev mode)")
-        return
-
-    if _get_env(ENV_ONECLIENT_MOUNTED) != "true":
-        log("info", "This lambda is not using Oneclient")
-        return
-
-    mount_point = _get_env(ENV_MOUNT_POINT)
-    if not mount_point:
-        log("error", "Oneclient declared mounted but no mount point given")
-        raise _OneclientMountError
-
-    log("info", f"This lambda is using Oneclient; mount point: {mount_point}")
-    deadline = time.monotonic() + MOUNT_POINT_TIMEOUT_SEC
-    while time.monotonic() < deadline:
-        if any(os.listdir(mount_point)):
-            log("info", "Oneclient mounted")
-            return
-        time.sleep(MOUNT_POINT_POLL_INTERVAL_SEC)
-
-    log("error", "Did not manage to mount Oneclient")
-    raise _OneclientMountError
-
-
 def _build_jobs_and_context(
-    request: dict[str, Any],
+    request: AtmJobBatchRequest[Any],
     heartbeat: Callable[[], None],
     flusher: StreamFlusher,
-    log_level: LogLevel,
+    out_dir: str | None,
 ) -> tuple[list[Job[Any]], JobContext[Any]]:
     ctx_wire = request["ctx"]
+    log_level = ctx_wire.get("logLevel", DEFAULT_LOG_LEVEL)
     jobs = [_build_job(item) for item in request["argsBatch"]]
 
     # One streamer/logger instance per stream name, shared across the batch's jobs (they
@@ -298,6 +322,7 @@ def _build_jobs_and_context(
                 buffered=buffered,
                 flusher=flusher,
                 heartbeat=heartbeat,
+                out_dir=out_dir,
             )
             streamers[name] = streamer
         return streamer
@@ -314,6 +339,7 @@ def _build_jobs_and_context(
                 flusher=flusher,
                 heartbeat=heartbeat,
                 log_level=log_level,
+                out_dir=out_dir,
             )
             loggers[name] = logger
         return logger
@@ -337,7 +363,7 @@ def _build_jobs_and_context(
     return jobs, job_ctx
 
 
-def _build_job(item: dict[str, Any]) -> Job[Any]:
+def _build_job(item: AtmJobArgs) -> Job[Any]:
     # trace_id comes from the wire: the framework assigns it per job in a `__meta`
     # envelope. We never fabricate it -- a missing __meta.traceId is a malformed request
     # (top-level exception), so contract drift surfaces instead of being masked. The

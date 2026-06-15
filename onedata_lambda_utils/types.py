@@ -165,8 +165,15 @@ class AtmTimeSeriesMeasurement(TypedDict):
 
 class AtmException(TypedDict):
     """
-    Per-job failure marker. Returned in a handler's results list (in place of a result)
-    to fail a single job without failing the whole batch; `run()` passes it through.
+    The exception envelope -- a failure reported on the wire as `{"exception": ...}`.
+
+    One shape, used at two levels:
+
+    * **per-job** -- returned in a handler's results list (in place of a result) to fail a
+      single job without failing the whole batch; `run()` passes it through.
+    * **whole-batch** -- returned by `run()` as the entire response (replacing
+      `resultsBatch`) when the batch fails before producing per-job results -- a malformed
+      request, a failed Oneclient mount, or a batch-level handler exception.
     """
 
     exception: float | str | AtmObject
