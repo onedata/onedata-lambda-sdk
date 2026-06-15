@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help format format-check static-analysis type-check lint build publish clean
+.PHONY: help format format-check static-analysis type-check lint test check build publish clean
 
 bold := $(shell tput bold)
 normal := $(shell tput sgr0)
@@ -34,6 +34,13 @@ type-check: ## mypy
 	uv run mypy onedata_lambda_utils
 
 lint: format-check static-analysis type-check ## format-check + static-analysis + type-check
+	@:
+
+test: ## pytest (+ coverage, junit for CI)
+	$(call print_target)
+	uv run pytest --cov=onedata_lambda_utils --cov-report=term-missing --junitxml=onedata-lambda-utils-tests-results.xml
+
+check: lint test ## lint + test
 	@:
 
 ##@ build & release
