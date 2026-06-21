@@ -1,0 +1,184 @@
+---
+audience: integrator
+source_modules:
+  - onedata-lambda-utils/onedata_lambda_utils/streaming.py
+  - onedata-lambda-utils/onedata_lambda_utils/logging.py
+  - onedata-lambda-utils/onedata_lambda_utils/stats.py
+  - onedata-lambda-utils/onedata_lambda_utils/job.py
+source_commits:
+  onedata-lambda-utils: cf25bcd
+---
+
+# Streaming logs and stats
+
+A handler's return value is not the only way it sends data back. A lambda can
+also append items incrementally to named **streams** — audit logs, time-series
+measurements, large or progressive result sets. The SDK vends these stream
+services on the `JobContext`; this guide covers all three and how they reach the
+provider.
+
+## When to use this
+
+- You want to emit **audit-log** entries a workflow operator can read.
+- You produce **statistics** — files processed, bytes read — for live charts.
+- A result is **too large or too incremental** for the return value and is
+  delivered through a stream instead.
+
+> [!NOTE]
+> **Prerequisites.** The [handler model](writing-a-handler.md), especially that
+> services are vended by `ctx`. You also need the lambda's schema to declare the
+> matching results — see [Match stream names to the schema](#match-stream-names-to-the-schema).
+
+## How streaming works
+
+A stream is a named file under `/out`. When your handler calls
+`ctx.result_streamer("stats").stream_item(...)`, the SDK appends one
+newline-delimited JSON object to `/out/stats`. A result-streamer **sidecar**
+running alongside the lambda tails those files and relays each item to
+Oneprovider against the lambda's declared results.
+
+```mermaid
+flowchart TB
+    H["✍️ handler<br/>stream_item()"] --> RS["🧰 ResultStreamer"]
+    RS -->|"buffered (default)"| FL["🔄 StreamFlusher<br/>one thread · batches per name"]
+    RS -.->|"unbuffered · direct"| File
+    FL -->|"append newline-JSON"| File["📄 /out/&lt;name&gt;"]
+    File -->|"tailed by"| Side["📤 Result Streamer sidecar"]
+    Side -->|"relays"| OP["🖥️ Oneprovider"]
+    FL -.->|"heartbeat after non-empty flush"| OP
+
+    classDef ours fill:#4ECDC4,stroke:#0B7285,color:#000
+    classDef yours fill:#FFE4B5,stroke:#E8890C,color:#000
+    classDef external fill:#A8DADC,stroke:#1864AB,color:#000
+    classDef data fill:#E6E6FA,stroke:#5B4B8A,color:#000
+    class RS,FL ours
+    class H yours
+    class Side,OP external
+    class File data
+```
+
+The stream **name** is the contract: it must match a result of relay method
+`filePipe` in the lambda's `resultSpecs`.
+
+## Stream results
+
+Open a stream by name and append to it. One streamer instance is shared across
+all jobs in the batch that use the same name, and it is thread-safe — safe to use
+from a parallel `@per_job` handler:
+
+```python
+stream = ctx.result_streamer("detectedFiles")
+stream.stream_item({"fileId": file_id, "format": fmt})
+stream.stream_items([item_a, item_b])          # batch append
+```
+
+Each item is serialized as one JSON line. Use a stream (rather than the return
+value) when items are produced incrementally, when there are many of them, or
+when the schema delivers that result through `filePipe`.
+
+> [!TIP]
+> **Source:** `onedata-lambda-utils/onedata_lambda_utils/streaming.py#ResultStreamer`
+> and the context factory `onedata-lambda-utils/onedata_lambda_utils/job.py#JobContext.result_streamer`.
+
+## Buffered vs unbuffered
+
+`ctx.result_streamer(name, *, buffered=True)` chooses how items reach the file:
+
+| Mode | Behavior | Use for |
+|------|----------|---------|
+| **Buffered** (default) | Items go to a shared background flusher that batches writes (~1 s) and heartbeats after each non-empty flush | High-frequency items — measurements, per-chunk progress |
+| **Unbuffered** | Each item is written immediately under a lock, with a heartbeat per write | Low-frequency items you must not lose if the handler crashes mid-batch |
+
+Buffering trades a small delay for far fewer writes and automatic
+liveness-on-progress. Reach for unbuffered only when immediate persistence
+matters more than write volume.
+
+> [!TIP]
+> **Source:** the shared flusher is
+> `onedata-lambda-utils/onedata_lambda_utils/streaming.py#StreamFlusher`; the
+> runtime starts it lazily on first buffered use and drains it when the handler
+> returns.
+
+## Emit log entries
+
+`ctx.logger(name)` opens a severity-tagged audit-log stream. It is a result
+stream underneath, so it also maps to a `filePipe` result — but the SDK writes it
+**unbuffered**, because logs are low-frequency and worth keeping even if the
+handler crashes:
+
+```python
+log = ctx.logger("logs")
+log.info("Processing started")
+log.warning("Skipping non-regular file")
+log.error("Failed to read file")
+```
+
+Each call writes a line `{"severity": "info", "content": "..."}`. The full set of
+shortcuts is `debug`, `info`, `notice`, `warning`, `error`, `critical`, `alert`,
+`emergency`, plus `log(severity, content)`. Entries below the batch's log level
+(carried on `ctx.log_level`) are dropped — the threshold is fixed when the logger
+is opened.
+
+> [!IMPORTANT]
+> There is no default log stream. The name you pass (`"logs"` is only a
+> convention) must be one you declared in the schema, exactly like a result
+> stream. Pick it explicitly.
+
+> [!TIP]
+> **Source:** `onedata-lambda-utils/onedata_lambda_utils/logging.py#Logger` and
+> `onedata-lambda-utils/onedata_lambda_utils/job.py#JobContext.logger`.
+
+## Record statistics
+
+Time-series measurements are typed by a small builder class. Subclass
+`TimeSeriesMeasurementBuilder`, naming the series and its unit, then `build`
+each data point and stream it through a result streamer:
+
+```python
+from onedata_lambda_utils import TimeSeriesMeasurementBuilder
+
+class FilesProcessed(TimeSeriesMeasurementBuilder, ts_name="filesProcessed", unit=None):
+    pass
+
+class BytesProcessed(TimeSeriesMeasurementBuilder, ts_name="bytesProcessed", unit="Bytes"):
+    pass
+
+stats = ctx.result_streamer("stats")
+stats.stream_item(FilesProcessed.build(value=1))
+stats.stream_item(BytesProcessed.build(value=len(chunk)))
+```
+
+`build(value, *, timestamp=None)` returns a measurement dict
+(`{"tsName": ..., "timestamp": ..., "value": ...}`); the timestamp defaults to
+now. Stream measurements through a streamer whose result is a `filePipe` result
+of type `timeSeriesMeasurement`.
+
+> [!TIP]
+> **Source:** `onedata-lambda-utils/onedata_lambda_utils/stats.py#TimeSeriesMeasurementBuilder`.
+
+## Match stream names to the schema
+
+Every stream name your handler writes — results, logs, and stats alike — must
+correspond to a result in the lambda's `resultSpecs` whose relay method is
+`filePipe`. The SDK does not validate this alignment; a mismatch means the
+sidecar has nowhere to relay the items. Keep the stream-name constants next to
+the handler so the code and the schema stay in step:
+
+```python
+STATS_STREAM = "stats"        # must equal a filePipe result named "stats"
+LOG_STREAM = "logs"           # must equal a filePipe result named "logs"
+```
+
+## What you get
+
+A handler that reports more than a final result: structured logs an operator can
+read, live statistics for charts, and incremental result streams — all written
+through thread-safe, context-vended services, and all delivered through the
+provider's `filePipe` relay.
+
+## Next steps
+
+- **Verify what the streams contain** —
+  [Testing a lambda](testing-a-lambda.md) (`run_local` captures every
+  `/out/<name>`).
+- **The handler model behind `ctx`** — [Writing a handler](writing-a-handler.md).
