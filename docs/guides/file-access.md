@@ -1,12 +1,12 @@
 ---
 audience: integrator
 source_modules:
-  - onedata-lambda-utils/onedata_lambda_utils/oneclient.py
-  - onedata-lambda-utils/onedata_lambda_utils/job.py
+  - onedata-lambda-sdk/onedata_lambda_sdk/oneclient.py
+  - onedata-lambda-sdk/onedata_lambda_sdk/job.py
   - automation-examples/lambdas/calculate-checksum-mounted/src/calculate_checksum_mounted/handler.py
   - automation-examples/lambdas/calculate-checksum-rest/src/calculate_checksum_rest/handler.py
 source_commits:
-  onedata-lambda-utils: cf25bcd
+  onedata-lambda-sdk: cf25bcd
   automation-examples: 1a21949
 ---
 
@@ -53,8 +53,8 @@ gives you the path to any file by its id. The runtime waits for the mount to be
 ready before your handler runs, so you can open files directly:
 
 ```python
-from onedata_lambda_utils import Job, JobContext, per_job
-from onedata_lambda_utils.oneclient import mounted_file_path
+from onedata_lambda_sdk import Job, JobContext, per_job
+from onedata_lambda_sdk.oneclient import mounted_file_path
 
 @per_job(max_workers=5)
 def handle(job: Job[JobArgs], ctx: JobContext[TaskConfig]) -> JobResult:
@@ -70,7 +70,7 @@ knowing only its id, without resolving where it sits in the tree. Use
 `mount_point()` if you need the mount root itself.
 
 > [!TIP]
-> **Source:** `onedata-lambda-utils/onedata_lambda_utils/oneclient.py#mounted_file_path`
+> **Source:** `onedata-lambda-sdk/onedata_lambda_sdk/oneclient.py#mounted_file_path`
 > and `#mount_point`. Reading the mount point from this one helper keeps your
 > lambda agreeing with the mount path the runtime waited on, rather than
 > hardcoding `/mnt/onedata`.
@@ -153,7 +153,7 @@ Without a local `stat`, you must request any file attributes you need (`type`,
 > **Source:** the full REST example is
 > `automation-examples/lambdas/calculate-checksum-rest/src/calculate_checksum_rest/handler.py`,
 > and `ctx.access_token`/`ctx.oneprovider_domain` come from
-> `onedata-lambda-utils/onedata_lambda_utils/job.py#JobContext`.
+> `onedata-lambda-sdk/onedata_lambda_sdk/job.py#JobContext`.
 
 ## What you get
 

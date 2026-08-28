@@ -1,6 +1,6 @@
 build
 dist
-onedata_lambda_utils.egg-info
+onedata_lambda_sdk.egg-info
 __pycache__
 .venv/
 .ruff_cache/

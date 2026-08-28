@@ -11,8 +11,8 @@ from typing import Any
 
 import pytest
 
-from onedata_lambda_utils import streaming
-from onedata_lambda_utils.streaming import ResultStreamer, StreamFlusher
+from onedata_lambda_sdk import streaming
+from onedata_lambda_sdk.streaming import ResultStreamer, StreamFlusher
 
 
 def _read(tmp_path: Path, name: str) -> list[Any]:

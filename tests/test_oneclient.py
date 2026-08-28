@@ -6,8 +6,8 @@ __license__ = "This software is released under the MIT license cited in LICENSE.
 
 import pytest
 
-from onedata_lambda_utils import mount_point, mounted_file_path
-from onedata_lambda_utils.oneclient import DEFAULT_MOUNT_POINT, ENV_MOUNT_POINT
+from onedata_lambda_sdk import mount_point, mounted_file_path
+from onedata_lambda_sdk.oneclient import DEFAULT_MOUNT_POINT, ENV_MOUNT_POINT
 
 
 def test_mount_point_reads_env(monkeypatch: pytest.MonkeyPatch) -> None:

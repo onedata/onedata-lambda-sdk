@@ -1,13 +1,13 @@
 ---
 audience: integrator
 source_modules:
-  - onedata-lambda-utils/onedata_lambda_utils/job.py
-  - onedata-lambda-utils/onedata_lambda_utils/perjob.py
-  - onedata-lambda-utils/onedata_lambda_utils/runtime.py
-  - onedata-lambda-utils/onedata_lambda_utils/types.py
-  - onedata-lambda-utils/onedata_lambda_utils/__init__.py
+  - onedata-lambda-sdk/onedata_lambda_sdk/job.py
+  - onedata-lambda-sdk/onedata_lambda_sdk/perjob.py
+  - onedata-lambda-sdk/onedata_lambda_sdk/runtime.py
+  - onedata-lambda-sdk/onedata_lambda_sdk/types.py
+  - onedata-lambda-sdk/onedata_lambda_sdk/__init__.py
 source_commits:
-  onedata-lambda-utils: cf25bcd
+  onedata-lambda-sdk: cf25bcd
 ---
 
 # Writing a handler
@@ -45,8 +45,8 @@ The handler signs against two SDK types: `Job`, a single unit of work, and
 `JobContext`, the state shared across the whole batch.
 
 > [!TIP]
-> **Source:** `onedata-lambda-utils/onedata_lambda_utils/job.py#Job` and
-> `onedata-lambda-utils/onedata_lambda_utils/job.py#JobContext`
+> **Source:** `onedata-lambda-sdk/onedata_lambda_sdk/job.py#Job` and
+> `onedata-lambda-sdk/onedata_lambda_sdk/job.py#JobContext`
 
 `Job[A]` carries two fields: `args` (this job's typed input) and `trace_id`
 (its identifier across logs, assigned by the framework).
@@ -63,7 +63,7 @@ The SDK accepts the handler in either of two shapes.
 This is the common case.
 
 ```python
-from onedata_lambda_utils import Job, JobContext, per_job
+from onedata_lambda_sdk import Job, JobContext, per_job
 
 @per_job(max_workers=10)
 def handle(job: Job[JobArgs], ctx: JobContext[TaskConfig]) -> JobResult:
@@ -75,7 +75,7 @@ same length. Reach for this only when the work is inherently batch-level (a
 single setup shared across jobs, one bulk call covering all of them).
 
 ```python
-from onedata_lambda_utils import Job, JobContext
+from onedata_lambda_sdk import Job, JobContext
 
 def handle(jobs: list[Job[JobArgs]], ctx: JobContext[TaskConfig]) -> list[JobResult]:
     ...
@@ -125,7 +125,7 @@ What `@per_job` gives you that batch style does not:
 - **A heartbeat per completed job** — progress is signaled for you.
 
 > [!TIP]
-> **Source:** `onedata-lambda-utils/onedata_lambda_utils/perjob.py#per_job`
+> **Source:** `onedata-lambda-sdk/onedata_lambda_sdk/perjob.py#per_job`
 
 ## Type your arguments, config, and results
 
@@ -135,7 +135,7 @@ lambda's declared interface:
 
 ```python
 from typing import TypedDict
-from onedata_lambda_utils import AtmFile
+from onedata_lambda_sdk import AtmFile
 
 class JobArgs(TypedDict):       # one entry of the lambda's argumentSpecs
     file: AtmFile
@@ -154,7 +154,7 @@ on-screen record of the contract. The `Atm*` types (`AtmFile`, `AtmException`,
 and the rest) mirror the JSON shapes that cross the wire.
 
 > [!TIP]
-> **Source:** `onedata-lambda-utils/onedata_lambda_utils/types.py#AtmFile` —
+> **Source:** `onedata-lambda-sdk/onedata_lambda_sdk/types.py#AtmFile` —
 > and the other wire types exported from the package root.
 
 ## Reach for context services
@@ -187,8 +187,8 @@ the contract.
   with a full traceback, so you can debug it.
 
 > [!TIP]
-> **Source:** `onedata-lambda-utils/onedata_lambda_utils/job.py#JobException`
-> and `onedata-lambda-utils/onedata_lambda_utils/perjob.py#_run_one`
+> **Source:** `onedata-lambda-sdk/onedata_lambda_sdk/job.py#JobException`
+> and `onedata-lambda-sdk/onedata_lambda_sdk/perjob.py#_run_one`
 
 With `@per_job`, a raised exception fails **only that job** — the SDK turns it
 into an `AtmException` entry at that job's position and the rest of the batch
@@ -210,7 +210,7 @@ job" (or a result delivered through a stream), and a per-job error is an
 as `jobs` — a mismatch is reported as a top-level batch failure.
 
 ```python
-from onedata_lambda_utils import AtmException, Job, JobContext
+from onedata_lambda_sdk import AtmException, Job, JobContext
 
 def handle(jobs: list[Job[JobArgs]], ctx: JobContext[TaskConfig]) -> list[JobResult | AtmException | None]:
     results: list[JobResult | AtmException | None] = []
@@ -240,7 +240,7 @@ to run jobs on a thread pool — the context services are thread-safe, and resul
 are still assembled in input order:
 
 ```python
-from onedata_lambda_utils import DEFAULT_MAX_WORKERS, per_job
+from onedata_lambda_sdk import DEFAULT_MAX_WORKERS, per_job
 
 @per_job(max_workers=DEFAULT_MAX_WORKERS)
 def handle(job, ctx):
@@ -259,7 +259,7 @@ buffer). Lambdas with a different profile pass their own `max_workers`.
 > parallelizing it can race. Parallelism is for independent per-file work.
 
 > [!TIP]
-> **Source:** `onedata-lambda-utils/onedata_lambda_utils/perjob.py#DEFAULT_MAX_WORKERS`
+> **Source:** `onedata-lambda-sdk/onedata_lambda_sdk/perjob.py#DEFAULT_MAX_WORKERS`
 
 ## Validate once with a precondition
 

@@ -31,14 +31,14 @@ static-analysis: ## ruff check
 
 type-check: ## mypy
 	$(call print_target)
-	uv run mypy onedata_lambda_utils
+	uv run mypy onedata_lambda_sdk
 
 lint: format-check static-analysis type-check ## format-check + static-analysis + type-check
 	@:
 
 test: ## pytest (+ coverage, junit for CI)
 	$(call print_target)
-	uv run pytest --cov=onedata_lambda_utils --cov-report=term-missing --junitxml=onedata-lambda-utils-tests-results.xml
+	uv run pytest --cov=onedata_lambda_sdk --cov-report=term-missing --junitxml=onedata-lambda-sdk-tests-results.xml
 
 check: lint test ## lint + test
 	@:

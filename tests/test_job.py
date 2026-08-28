@@ -8,8 +8,8 @@ import dataclasses
 
 import pytest
 
-from onedata_lambda_utils import Job
-from onedata_lambda_utils.testing import build_job_context
+from onedata_lambda_sdk import Job
+from onedata_lambda_sdk.testing import build_job_context
 
 
 def test_job_holds_args_and_trace_id() -> None:

@@ -1,20 +1,20 @@
 ---
 audience: integrator
 source_modules:
-  - onedata-lambda-utils/onedata_lambda_utils/__init__.py
-  - onedata-lambda-utils/onedata_lambda_utils/runtime.py
-  - onedata-lambda-utils/onedata_lambda_utils/job.py
-  - onedata-lambda-utils/onedata_lambda_utils/perjob.py
+  - onedata-lambda-sdk/onedata_lambda_sdk/__init__.py
+  - onedata-lambda-sdk/onedata_lambda_sdk/runtime.py
+  - onedata-lambda-sdk/onedata_lambda_sdk/job.py
+  - onedata-lambda-sdk/onedata_lambda_sdk/perjob.py
   - lambda-base/index.py
   - lambda-base/templates/Dockerfile
 source_commits:
-  onedata-lambda-utils: cf25bcd
+  onedata-lambda-sdk: cf25bcd
   lambda-base: 428785a
 ---
 
 # Onedata Lambda SDK
 
-`onedata-lambda-utils` is the Python SDK for writing **Onedata Automation
+`onedata-lambda-sdk` is the Python SDK for writing **Onedata Automation
 lambdas** — the containerized operations that run as job executors inside
 automation workflows. You write a single handler function; the SDK turns the
 raw OpenFaaS request into typed jobs, runs your handler, streams its results,
@@ -35,7 +35,7 @@ graph TB
 
     subgraph Image["🐳 Lambda Docker Image"]
         Base["🐕 lambda-base<br/>watchdog + index.py bootstrap"]
-        SDK["🧰 onedata-lambda-utils SDK<br/>run() + ctx services"]
+        SDK["🧰 onedata-lambda-sdk SDK<br/>run() + ctx services"]
         Handler["✍️ Handler<br/>your handle() function"]
     end
 
@@ -62,7 +62,7 @@ graph TB
   a thin, SDK-free bootstrap (`index.py`) that loads your handler and the SDK's
   runtime. It changes rarely and is shared by every lambda. You build on it with
   a one-line `FROM` and never edit its build logic.
-- **SDK** (`onedata-lambda-utils`, this repo) — the runtime contract
+- **SDK** (`onedata-lambda-sdk`, this repo) — the runtime contract
   (`run(handler, raw)`), the handler API (`Job`, `JobContext`), the
   context-vended services (heartbeat, logging, result streaming), the wire
   types, and the test helpers. **Required**: the base loads `run()` from the SDK
@@ -81,7 +81,7 @@ Throughout these docs (and the repo) you will see **v2** and **v3**. They name
 the **lambda generation** — the model a lambda is built against. A generation
 pins three things together:
 
-- **The SDK line** — the `1.x` releases of `onedata-lambda-utils` are v3; the
+- **The SDK line** — the `1.x` releases of `onedata-lambda-sdk` are v3; the
   `0.x` releases are v2.
 - **The handler shape** — v3 is `run` / `@per_job` / `Job` / `JobContext`
   (this doc set); v2 was a single `handle(request, heartbeat_callback)`.
@@ -98,7 +98,7 @@ generation and the Oneprovider line it targets.
 
 ## Why the SDK owns the runtime
 
-<sub>source: `onedata-lambda-utils/onedata_lambda_utils/runtime.py#run`</sub>
+<sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/runtime.py#run`</sub>
 
 In earlier lambda images the per-request orchestration — heartbeats, output
 capture, mount-waiting — lived in the base image's entry point. In
@@ -170,7 +170,7 @@ flowchart TD
 5. It builds the typed `Job` list and the shared `JobContext`, then calls your
    handler.
 
-   <sub>source: `onedata-lambda-utils/onedata_lambda_utils/runtime.py#_build_jobs_and_context`</sub>
+   <sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/runtime.py#_build_jobs_and_context`</sub>
 
 6. Your handler runs (this is the only step you write).
 7. `run()` wraps the handler's return value in a `{"resultsBatch": [...]}`

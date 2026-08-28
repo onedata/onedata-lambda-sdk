@@ -1,11 +1,11 @@
 ---
 audience: integrator
 source_modules:
-  - onedata-lambda-utils/onedata_lambda_utils/testing.py
-  - onedata-lambda-utils/onedata_lambda_utils/job.py
-  - onedata-lambda-utils/onedata_lambda_utils/runtime.py
+  - onedata-lambda-sdk/onedata_lambda_sdk/testing.py
+  - onedata-lambda-sdk/onedata_lambda_sdk/job.py
+  - onedata-lambda-sdk/onedata_lambda_sdk/runtime.py
 source_commits:
-  onedata-lambda-utils: cf25bcd
+  onedata-lambda-sdk: cf25bcd
 ---
 
 # Testing a lambda
@@ -30,7 +30,7 @@ that drive the *real* runtime end-to-end. Most lambdas want both.
 
 ## The two layers
 
-The helpers live in `onedata_lambda_utils.testing` (a submodule, not exported
+The helpers live in `onedata_lambda_sdk.testing` (a submodule, not exported
 from the package root). Each layer targets a different seam:
 
 | Layer | Helper | Exercises | Skips |
@@ -44,7 +44,7 @@ Build a synthetic context and jobs, call the handler, and assert on both its
 return value and its recorded side effects:
 
 ```python
-from onedata_lambda_utils.testing import build_job_context, build_jobs
+from onedata_lambda_sdk.testing import build_job_context, build_jobs
 
 def test_processes_each_job():
     rc = build_job_context(config={"algorithm": "sha256"})
@@ -65,7 +65,7 @@ memory; assert on:
 - **`rc.heartbeats`** — count of `heartbeat()` calls.
 
 > [!TIP]
-> **Source:** `onedata-lambda-utils/onedata_lambda_utils/testing.py#build_job_context`,
+> **Source:** `onedata-lambda-sdk/onedata_lambda_sdk/testing.py#build_job_context`,
 > `#build_jobs`, and `#RecordedContext`.
 
 This works for batch and `@per_job` handlers alike. A `@per_job` handler already
@@ -89,7 +89,7 @@ logged instead of POSTed, output is not redirected, and the Oneclient mount-wait
 is skipped — with stream output pointed at a temp directory:
 
 ```python
-from onedata_lambda_utils.testing import build_request, run_local
+from onedata_lambda_sdk.testing import build_request, run_local
 
 def test_end_to_end(tmp_path):
     request = build_request([{"x": 1}, {"x": 2}], config={"algorithm": "sha256"})
@@ -113,7 +113,7 @@ the buffered flusher writing files, envelope assembly, and real log-level
 filtering — the seam unit tests skip by design.
 
 > [!TIP]
-> **Source:** `onedata-lambda-utils/onedata_lambda_utils/testing.py#run_local`,
+> **Source:** `onedata-lambda-sdk/onedata_lambda_sdk/testing.py#run_local`,
 > `#build_request`, and `#LocalRunResult`. A non-asserting `run_local.py` demo
 > (for eyeballing output) is different from a test — keep it out of your suite.
 
@@ -133,7 +133,7 @@ the two layers, and that difference is worth a test each.
 
 ```python
 import pytest
-from onedata_lambda_utils import JobException
+from onedata_lambda_sdk import JobException
 
 def test_bad_config_fails_batch():
     rc = build_job_context(config={"algorithm": "nope"})

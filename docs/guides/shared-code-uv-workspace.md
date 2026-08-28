@@ -108,7 +108,7 @@ is shipping `py.typed` so consumers can type-check against it:
 name = "checksum"
 version = "1.0.0"
 requires-python = ">=3.12"
-dependencies = ["onedata-lambda-utils>=1.0"]
+dependencies = ["onedata-lambda-sdk>=1.0"]
 
 [build-system]
 requires = ["hatchling"]
@@ -135,7 +135,7 @@ name = "calculate-checksum-mounted"
 version = "4.0.0"
 requires-python = ">=3.12"
 dependencies = [
-    "onedata-lambda-utils>=1.0",
+    "onedata-lambda-sdk>=1.0",
     "xattr>=1.1",
     "checksum",                 # the shared workspace package
 ]

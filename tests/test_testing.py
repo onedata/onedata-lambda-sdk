@@ -10,10 +10,10 @@ from typing import Any
 
 import pytest
 
-from onedata_lambda_utils import per_job
-from onedata_lambda_utils.job import Job, JobContext
-from onedata_lambda_utils.runtime import ENV_DEV_MODE
-from onedata_lambda_utils.testing import (
+from onedata_lambda_sdk import per_job
+from onedata_lambda_sdk.job import Job, JobContext
+from onedata_lambda_sdk.runtime import ENV_DEV_MODE
+from onedata_lambda_sdk.testing import (
     build_job_context,
     build_jobs,
     build_request,

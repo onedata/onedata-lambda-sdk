@@ -4,10 +4,10 @@ source_modules:
   - lambda-base/templates/Dockerfile
   - lambda-base/build-lambda
   - lambda-base/index.py
-  - onedata-lambda-utils/onedata_lambda_utils/runtime.py
+  - onedata-lambda-sdk/onedata_lambda_sdk/runtime.py
 source_commits:
   lambda-base: 428785a
-  onedata-lambda-utils: cf25bcd
+  onedata-lambda-sdk: cf25bcd
 ---
 
 # Single-lambda repo
@@ -54,7 +54,7 @@ entry point you declare next.
 
 ## Step 2 — Declare the contract in `pyproject.toml`
 
-Three things are required: a package name, the `onedata-lambda-utils`
+Three things are required: a package name, the `onedata-lambda-sdk`
 dependency, and **exactly one** `onedata.lambda` entry point naming your handler.
 
 ```toml
@@ -62,7 +62,7 @@ dependency, and **exactly one** `onedata.lambda` entry point naming your handler
 name = "my-lambda"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["onedata-lambda-utils>=1.0"]
+dependencies = ["onedata-lambda-sdk>=1.0"]
 
 [project.entry-points."onedata.lambda"]
 handler = "my_lambda.handler:handle"
@@ -84,7 +84,7 @@ Put your `handle` function in `src/my_lambda/handler.py`. The
 smallest valid handler is:
 
 ```python
-from onedata_lambda_utils import Job, JobContext, per_job
+from onedata_lambda_sdk import Job, JobContext, per_job
 
 @per_job(max_workers=1)
 def handle(job: Job[dict], ctx: JobContext[dict]) -> dict:
@@ -150,7 +150,7 @@ lifecycle is visible on your console.
 ```python
 import tempfile
 
-from onedata_lambda_utils.testing import build_request, run_local
+from onedata_lambda_sdk.testing import build_request, run_local
 from my_lambda.handler import handle
 
 result = run_local(handle, build_request([{"x": 1}, {"x": 2}]), out_dir=tempfile.mkdtemp())
@@ -166,7 +166,7 @@ construction, dispatch, and envelope assembly. For turning this into assertions,
 see [Testing a lambda](testing-a-lambda.md).
 
 > [!TIP]
-> **Source:** `onedata-lambda-utils/onedata_lambda_utils/runtime.py#run` — the
+> **Source:** `onedata-lambda-sdk/onedata_lambda_sdk/runtime.py#run` — the
 > entry point both the image and `run_local` drive. A complete, runnable
 > `run_local.py` demo lives in the `lambda-test/` reference repo.
 

@@ -23,7 +23,7 @@ class TimeSeriesMeasurementBuilder:
     >>>
     >>> import pprint
     >>>
-    >>> from onedata_lambda_utils import TimeSeriesMeasurementBuilder
+    >>> from onedata_lambda_sdk import TimeSeriesMeasurementBuilder
     >>>
     >>>
     >>> class FilesProcessed(

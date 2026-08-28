@@ -8,9 +8,9 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 
-from onedata_lambda_utils.logging import DEFAULT_LOG_LEVEL, Logger, normalize_severity
-from onedata_lambda_utils.streaming import StreamFlusher
-from onedata_lambda_utils.types import LogLevel
+from onedata_lambda_sdk.logging import DEFAULT_LOG_LEVEL, Logger, normalize_severity
+from onedata_lambda_sdk.streaming import StreamFlusher
+from onedata_lambda_sdk.types import LogLevel
 
 
 def _logger(

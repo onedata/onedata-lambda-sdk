@@ -5,7 +5,7 @@ Build a synthetic context and jobs, call your handler directly, then assert on b
 return value and its side effects -- heartbeats, logs and streamed items, captured in
 memory per name:
 
-    from onedata_lambda_utils.testing import build_job_context, build_jobs
+    from onedata_lambda_sdk.testing import build_job_context, build_jobs
 
     rc = build_job_context(config={"threshold": 5})
     results = handle(build_jobs([{"x": 1}, {"x": 2}]), rc.context)
@@ -21,7 +21,7 @@ isolation, call it with a single `build_jobs([...])[0]` and `rc.context`.
 
 For an end-to-end check through the *real* runtime, use `run_local`:
 
-    from onedata_lambda_utils.testing import build_request, run_local
+    from onedata_lambda_sdk.testing import build_request, run_local
 
     result = run_local(handle, build_request([{"x": 1}], config={"k": "v"}), out_dir=tmp_path)
     assert result.envelope == {"resultsBatch": [...]}

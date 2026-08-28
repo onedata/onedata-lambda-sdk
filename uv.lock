@@ -353,7 +353,7 @@ wheels = [
 ]
 
 [[package]]
-name = "onedata-lambda-utils"
+name = "onedata-lambda-sdk"
 version = "1.0.0"
 source = { editable = "." }
 dependencies = [

@@ -1,12 +1,12 @@
 ---
 audience: maintainer
 source_modules:
-  - onedata-lambda-utils/onedata_lambda_utils/runtime.py
-  - onedata-lambda-utils/onedata_lambda_utils/streaming.py
-  - onedata-lambda-utils/onedata_lambda_utils/_wire.py
-  - onedata-lambda-utils/onedata_lambda_utils/perjob.py
+  - onedata-lambda-sdk/onedata_lambda_sdk/runtime.py
+  - onedata-lambda-sdk/onedata_lambda_sdk/streaming.py
+  - onedata-lambda-sdk/onedata_lambda_sdk/_wire.py
+  - onedata-lambda-sdk/onedata_lambda_sdk/perjob.py
 source_commits:
-  onedata-lambda-utils: cf25bcd
+  onedata-lambda-sdk: cf25bcd
 ---
 
 # Runtime and lifecycle
@@ -61,7 +61,7 @@ workflow, not just a test.
 
 ## The wire envelope
 
-<sub>source: `onedata-lambda-utils/onedata_lambda_utils/_wire.py#AtmJobBatchRequest`</sub>
+<sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/_wire.py#AtmJobBatchRequest`</sub>
 
 The request is one JSON object: a `ctx` (shared across the batch — ids, tokens,
 `heartbeatUrl`, `timeoutSeconds`, `logLevel`, and the user `config`) and an
@@ -82,7 +82,7 @@ cannot be attributed to one job is the alternative envelope, `{"exception": ...}
 
 ## Output redirection
 
-<sub>source: `onedata-lambda-utils/onedata_lambda_utils/runtime.py#_redirected_streams`</sub>
+<sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/runtime.py#_redirected_streams`</sub>
 
 OpenFaaS reads the function's stdout as the response, so a stray `print` — from
 the handler or any library it calls — would corrupt it. `run()` redirects file
@@ -98,7 +98,7 @@ visible on the console.
 
 ## Heartbeats
 
-<sub>source: `onedata-lambda-utils/onedata_lambda_utils/runtime.py#_make_heartbeat_sender`</sub>
+<sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/runtime.py#_make_heartbeat_sender`</sub>
 
 A heartbeat tells Oneprovider the batch is still alive; without one within
 `timeoutSeconds`, the job is reclaimed. Two pieces:
@@ -121,7 +121,7 @@ contract.
 
 ## The streaming flusher lifecycle
 
-<sub>source: `onedata-lambda-utils/onedata_lambda_utils/streaming.py#StreamFlusher`</sub>
+<sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/streaming.py#StreamFlusher`</sub>
 
 Buffered result streams (see [Streaming logs and stats](../guides/streaming-logs-and-stats.md))
 share one `StreamFlusher` per run. It is a daemon thread, **lazily started on
@@ -169,7 +169,7 @@ flowchart TD
 
 ## The Oneclient mount-wait
 
-<sub>source: `onedata-lambda-utils/onedata_lambda_utils/runtime.py#_await_oneclient_mount`</sub>
+<sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/runtime.py#_await_oneclient_mount`</sub>
 
 When `ONECLIENT_MOUNTED=true`, `run()` waits before handing work to the handler:
 it reads the mount point from `ONECLIENT_MOUNT_POINT` (the same variable the
@@ -181,7 +181,7 @@ mode.
 
 ## Dev mode
 
-<sub>source: `onedata-lambda-utils/onedata_lambda_utils/runtime.py#_is_dev_mode`</sub>
+<sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/runtime.py#_is_dev_mode`</sub>
 
 `ONEDATA_LAMBDA_DEV=1` switches three behaviors for running the real runtime off
 a fixture: heartbeats are logged to stderr instead of POSTed, the stdout/stderr
@@ -207,4 +207,4 @@ the same code path the image uses, minus the network and the mount.
 > is applied in two places: per job in `perjob._run_one`, and at batch level in
 > `run()`. Keep them consistent when changing either.
 
-<sub>source: `onedata-lambda-utils/onedata_lambda_utils/perjob.py#_run_one`</sub>
+<sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/perjob.py#_run_one`</sub>

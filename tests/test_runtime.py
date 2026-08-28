@@ -15,10 +15,10 @@ from typing import Any
 
 import pytest
 
-from onedata_lambda_utils import JobException, per_job
-from onedata_lambda_utils.job import Job, JobContext
-from onedata_lambda_utils.runtime import _build_job
-from onedata_lambda_utils.testing import build_request, run_local
+from onedata_lambda_sdk import JobException, per_job
+from onedata_lambda_sdk.job import Job, JobContext
+from onedata_lambda_sdk.runtime import _build_job
+from onedata_lambda_sdk.testing import build_request, run_local
 
 
 def test_happy_path_envelope_streams_and_logs(tmp_path: Path) -> None:

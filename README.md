@@ -1,4 +1,4 @@
-# onedata-lambda-utils
+# onedata-lambda-sdk
 
 The Python SDK for writing **Onedata Automation lambdas** — the containerized
 operations that run as job executors in automation workflows. You write one
@@ -7,7 +7,7 @@ your handler, streams its results, sends the mandatory first heartbeat and keeps
 the batch alive while it streams, and shapes the response the provider expects.
 
 ```python
-from onedata_lambda_utils import Job, JobContext, per_job
+from onedata_lambda_sdk import Job, JobContext, per_job
 
 @per_job(max_workers=10)
 def handle(job: Job[dict], ctx: JobContext[dict]) -> dict:
@@ -40,7 +40,7 @@ documentation under `docs/automation/internals/lambda/` in
 Requires Python 3.12 or newer.
 
 ```bash
-pip install onedata-lambda-utils
+pip install onedata-lambda-sdk
 ```
 
 ## Development
@@ -60,12 +60,15 @@ Oneprovider line (see
 [Lambda generations](docs/_overview.md#lambda-generations-v2-and-v3) for what
 v2 and v3 mean):
 
-| onedata-lambda-utils | Lambda model | Compatible Oneprovider |
-|----------------------|--------------|------------------------|
+| onedata-lambda-sdk | Lambda model | Compatible Oneprovider |
+|--------------------|--------------|------------------------|
 | `1.x` | v3 — `run` / `@per_job` / `Job` / `JobContext` | `21.02.5`+ |
 | `0.3.x` | v2 — `handle(request, heartbeat_callback)` | `21.02.5`+ |
 | `0.2.x` | v2 | `21.02.3` – `21.02.4` |
 | `0.1.x` | v2 | `21.02.1` – `21.02.2` |
+
+> The `0.x` releases were published under the former distribution name
+> `onedata-lambda-utils`; `1.x` onwards is `onedata-lambda-sdk`.
 
 The `1.x` line is a breaking redesign of the `0.x` (v2) SDK: the handler
 signature changed, and services (logging, result streaming) are now vended by the

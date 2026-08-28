@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from onedata_lambda_utils import TimeSeriesMeasurementBuilder
+from onedata_lambda_sdk import TimeSeriesMeasurementBuilder
 
 
 class FilesProcessed(TimeSeriesMeasurementBuilder, ts_name="filesProcessed", unit=None):

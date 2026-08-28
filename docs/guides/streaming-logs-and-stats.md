@@ -1,12 +1,12 @@
 ---
 audience: integrator
 source_modules:
-  - onedata-lambda-utils/onedata_lambda_utils/streaming.py
-  - onedata-lambda-utils/onedata_lambda_utils/logging.py
-  - onedata-lambda-utils/onedata_lambda_utils/stats.py
-  - onedata-lambda-utils/onedata_lambda_utils/job.py
+  - onedata-lambda-sdk/onedata_lambda_sdk/streaming.py
+  - onedata-lambda-sdk/onedata_lambda_sdk/logging.py
+  - onedata-lambda-sdk/onedata_lambda_sdk/stats.py
+  - onedata-lambda-sdk/onedata_lambda_sdk/job.py
 source_commits:
-  onedata-lambda-utils: cf25bcd
+  onedata-lambda-sdk: cf25bcd
 ---
 
 # Streaming logs and stats
@@ -77,8 +77,8 @@ value) when items are produced incrementally, when there are many of them, or
 when the schema delivers that result through `filePipe`.
 
 > [!TIP]
-> **Source:** `onedata-lambda-utils/onedata_lambda_utils/streaming.py#ResultStreamer`
-> and the context factory `onedata-lambda-utils/onedata_lambda_utils/job.py#JobContext.result_streamer`.
+> **Source:** `onedata-lambda-sdk/onedata_lambda_sdk/streaming.py#ResultStreamer`
+> and the context factory `onedata-lambda-sdk/onedata_lambda_sdk/job.py#JobContext.result_streamer`.
 
 ## Buffered vs unbuffered
 
@@ -95,7 +95,7 @@ matters more than write volume.
 
 > [!TIP]
 > **Source:** the shared flusher is
-> `onedata-lambda-utils/onedata_lambda_utils/streaming.py#StreamFlusher`; the
+> `onedata-lambda-sdk/onedata_lambda_sdk/streaming.py#StreamFlusher`; the
 > runtime starts it lazily on first buffered use and drains it when the handler
 > returns.
 
@@ -125,8 +125,8 @@ is opened.
 > stream. Pick it explicitly.
 
 > [!TIP]
-> **Source:** `onedata-lambda-utils/onedata_lambda_utils/logging.py#Logger` and
-> `onedata-lambda-utils/onedata_lambda_utils/job.py#JobContext.logger`.
+> **Source:** `onedata-lambda-sdk/onedata_lambda_sdk/logging.py#Logger` and
+> `onedata-lambda-sdk/onedata_lambda_sdk/job.py#JobContext.logger`.
 
 ## Record statistics
 
@@ -135,7 +135,7 @@ Time-series measurements are typed by a small builder class. Subclass
 each data point and stream it through a result streamer:
 
 ```python
-from onedata_lambda_utils import TimeSeriesMeasurementBuilder
+from onedata_lambda_sdk import TimeSeriesMeasurementBuilder
 
 class FilesProcessed(TimeSeriesMeasurementBuilder, ts_name="filesProcessed", unit=None):
     pass
@@ -154,7 +154,7 @@ now. Stream measurements through a streamer whose result is a `filePipe` result
 of type `timeSeriesMeasurement`.
 
 > [!TIP]
-> **Source:** `onedata-lambda-utils/onedata_lambda_utils/stats.py#TimeSeriesMeasurementBuilder`.
+> **Source:** `onedata-lambda-sdk/onedata_lambda_sdk/stats.py#TimeSeriesMeasurementBuilder`.
 
 ## Match stream names to the schema
 

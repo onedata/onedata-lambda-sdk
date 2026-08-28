@@ -9,9 +9,9 @@ from typing import Any
 
 import pytest
 
-from onedata_lambda_utils import DEFAULT_MAX_WORKERS, JobException, per_job
-from onedata_lambda_utils.job import Job, JobContext
-from onedata_lambda_utils.testing import build_job_context, build_jobs
+from onedata_lambda_sdk import DEFAULT_MAX_WORKERS, JobException, per_job
+from onedata_lambda_sdk.job import Job, JobContext
+from onedata_lambda_sdk.testing import build_job_context, build_jobs
 
 
 def test_bare_decorator_runs_each_job_in_order() -> None:
