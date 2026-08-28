@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help format format-check static-analysis type-check lint test check build publish clean
+.PHONY: help sync format format-check static-analysis type-check lint test check build publish clean
 
 bold := $(shell tput bold)
 normal := $(shell tput sgr0)
@@ -13,6 +13,12 @@ endef
 # `make help` groups targets by `##@ section` banners and lists each `target: ## description`.
 help:
 	@awk 'BEGIN{FS=":.*## "} /^##@ /{printf "\n%s:\n",substr($$0,5)} /^[a-z][a-zA-Z0-9_-]*:.*## /{printf "  %-20s %s\n",$$1,$$2}' $(MAKEFILE_LIST)
+
+##@ dev
+
+sync: ## sync the dev env (uv sync)
+	$(call print_target)
+	uv sync
 
 ##@ checks
 
