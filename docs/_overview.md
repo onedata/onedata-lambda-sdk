@@ -79,18 +79,16 @@ graph TB
 
 Throughout these docs (and the repo) you will see **v2** and **v3**. They name
 the **lambda generation** — the model a lambda is built against. A generation
-pins three things together:
+pins two things together:
 
-- **The SDK line** — the `1.x` releases of `onedata-lambda-sdk` are v3; the
-  `0.x` releases are v2.
 - **The handler shape** — v3 is `run` / `@per_job` / `Job` / `JobContext`
   (this doc set); v2 was a single `handle(request, heartbeat_callback)`.
 - **The base image tag** — a v3 lambda builds on `onedata/lambda-base-slim:v3`.
 
-**v3 is the current generation and the only one these docs cover.** v2 lambdas
-still run, but new lambdas are written for v3. The
-[compatibility table](../README.md#compatibility) maps each SDK version to its
-generation and the Oneprovider line it targets.
+**v3 is the current generation and the only one these docs cover.**
+`onedata-lambda-sdk` is v3-only; v2 lambdas still run, but new lambdas are
+written for v3. See [Compatibility](../README.md#compatibility) for the
+Oneprovider line v3 targets.
 
 > [!NOTE]
 > The `v3` in a REST URL such as `/api/v3/oneprovider/data/...` is **unrelated** —

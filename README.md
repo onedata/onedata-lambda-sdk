@@ -55,22 +55,7 @@ Run `make help` for the full target list.
 
 ## Compatibility
 
-A given SDK release targets a specific lambda generation and a compatible
-Oneprovider line (see
-[Lambda generations](docs/_overview.md#lambda-generations-v2-and-v3) for what
-v2 and v3 mean):
-
-| onedata-lambda-sdk | Lambda model | Compatible Oneprovider |
-|--------------------|--------------|------------------------|
-| `1.x` | v3 — `run` / `@per_job` / `Job` / `JobContext` | `21.02.5`+ |
-| `0.3.x` | v2 — `handle(request, heartbeat_callback)` | `21.02.5`+ |
-| `0.2.x` | v2 | `21.02.3` – `21.02.4` |
-| `0.1.x` | v2 | `21.02.1` – `21.02.2` |
-
-> The `0.x` releases were published under the former distribution name
-> `onedata-lambda-utils`; `1.x` onwards is `onedata-lambda-sdk`.
-
-The `1.x` line is a breaking redesign of the `0.x` (v2) SDK: the handler
-signature changed, and services (logging, result streaming) are now vended by the
-`JobContext` rather than constructed directly. See
-[Writing a handler](docs/guides/writing-a-handler.md).
+`onedata-lambda-sdk` targets the **v3 lambda model** (`run` / `@per_job` /
+`Job` / `JobContext`) and requires Oneprovider `21.02.5` or newer. A v3 lambda
+builds on the `onedata/lambda-base-slim:v3` base image — see
+[Lambda generations](docs/_overview.md#lambda-generations-v2-and-v3).
