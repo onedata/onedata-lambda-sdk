@@ -1,7 +1,13 @@
 build
 dist
-onedata_lambda_utils.egg-info
+onedata_lambda_sdk.egg-info
 __pycache__
+.venv/
+.ruff_cache/
+.mypy_cache/
+.pytest_cache/
+.coverage
+*-tests-results.xml
 .vscode/
 .idea/
 *.iml
