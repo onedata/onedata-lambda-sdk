@@ -19,11 +19,11 @@ def handle(job: Job[dict], ctx: JobContext[dict]) -> dict:
 
 ### Onedata Automation
 
-- [Automation concepts]((https://onedata.org/docs/stable/user-guide/automation/)) — a user-oriented introduction to lambdas,
+- [Automation concepts](https://onedata.org/docs/stable/user-guide/automation/) — a user-oriented introduction to lambdas,
   workflows, and how Onedata Automation works.
 - [Creating a Lambda: File Checksum Example](https://onedata.org/docs/stable/user-guide/creating-lambda-guide/) — a step-by-step guide
   to building a lambda.
-- [Creating a Workflow: File Checksum Example]((https://onedata.org/docs/stable/user-guide/creating-workflow-guide/)) — a step-by-step guide
+- [Creating a Workflow: File Checksum Example](https://onedata.org/docs/stable/user-guide/creating-workflow-guide/) — a step-by-step guide
   to combining lambdas into a workflow.
 
 
