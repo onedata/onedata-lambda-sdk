@@ -10,9 +10,10 @@ source_commits:
 
 # Testing a lambda
 
-The SDK ships test helpers so you can verify a handler with plain `pytest` — no
-Docker, no provider, no network. There are two layers: **unit** tests that call
-your handler directly against an in-memory context, and **integration** tests
+The SDK ships test helpers so you can verify a handler with plain `pytest`
+without Docker or a running provider. Mock any external calls made by your
+handler; the helpers do not block network access. There are two layers: **unit**
+tests that call your handler directly against an in-memory context, and **integration** tests
 that drive the *real* runtime end-to-end. Most lambdas want both.
 
 ## When to use this
@@ -36,7 +37,7 @@ from the package root). Each layer targets a different seam:
 | Layer | Helper | Exercises | Skips |
 |-------|--------|-----------|-------|
 | **Unit** | `build_job_context`, `build_jobs` | your handler logic, recorded side effects | wire parsing, the flusher, level filtering |
-| **Integration** | `build_request`, `run_local` | the real `run()` end-to-end | only the network (dev mode) |
+| **Integration** | `build_request`, `run_local` | the real `run()` end-to-end | Docker, Oneclient mount-wait, heartbeat HTTP delivery |
 
 ## Unit-test the handler
 
@@ -140,6 +141,47 @@ def test_bad_config_fails_batch():
     with pytest.raises(JobException):
         handle(build_jobs([{"x": 1}]), rc.context)
 ```
+
+## Test mounted file access without Oneclient
+
+Point `ONECLIENT_MOUNT_POINT` at a temporary directory and create files using
+the same id-based naming convention as Oneclient. The handler can then use
+`mounted_file_path` unchanged. This self-contained test uses a minimal handler
+that reads the file and returns its contents. In your lambda's tests, import
+your own handler and adjust the request and expected result to its interface.
+
+```python
+from pathlib import Path
+
+import pytest
+from onedata_lambda_sdk import Job, JobContext, mounted_file_path, per_job
+from onedata_lambda_sdk.testing import build_request, run_local
+
+@per_job
+def handle(job: Job[dict], ctx: JobContext[dict]) -> dict:
+    path = mounted_file_path(job.args["file"]["fileId"])
+    return {"content": Path(path).read_text(encoding="utf-8")}
+
+def test_mounted_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    mount = tmp_path / "mount"
+    mount.mkdir()
+    monkeypatch.setenv("ONECLIENT_MOUNT_POINT", str(mount))
+
+    (mount / ".__onedata__file_id__f1").write_text("hello", encoding="utf-8")
+    request = build_request([{"file": {"fileId": "f1"}}])
+
+    result = run_local(handle, request, out_dir=tmp_path)
+
+    assert result.envelope == {"resultsBatch": [{"content": "hello"}]}
+```
+
+`run_local` skips waiting for a real mount. This checks the handler and SDK
+together; it does not exercise Oneclient itself or provider permissions. The
+same temporary-directory setup also works with `build_jobs` and
+`build_job_context` for a unit test. For a complete checksum example, see the
+[mounted lambda tests](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/tests/test_runtime.py).
+If your handler writes extended attributes, mock the xattr call to keep the test
+independent of host filesystem support, and assert the attribute name and value.
 
 ## Mock the provider for REST lambdas
 

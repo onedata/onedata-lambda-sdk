@@ -137,25 +137,57 @@ lambda's declared interface:
 from typing import TypedDict
 from onedata_lambda_sdk import AtmFile
 
-class JobArgs(TypedDict):       # one entry of the lambda's argumentSpecs
+class JobArgs(TypedDict):       # fields correspond to argumentSpecs entries
     file: AtmFile
 
 class TaskConfig(TypedDict):    # the lambda's configParameterSpecs
     algorithm: str
 
-class JobResult(TypedDict):     # one entry of the lambda's resultSpecs
+class JobResult(TypedDict):     # fields correspond to returned resultSpecs entries
     result: dict
 ```
 
-These names must line up with the lambda's schema (its `argumentSpecs`,
-`configParameterSpecs`, `resultSpecs`) — the SDK does not validate that
-alignment for you, so keep the `TypedDict`s next to the handler as the readable,
-on-screen record of the contract. The `Atm*` types (`AtmFile`, `AtmException`,
-and the rest) mirror the JSON shapes that cross the wire.
+Keep these types next to the handler as a record of its interface. The SDK's
+`Atm*` types (`AtmFile`, `AtmException`, and the rest) describe the JSON values
+passed between the lambda and Oneprovider.
 
 > [!TIP]
 > **Source:** `onedata-lambda-sdk/onedata_lambda_sdk/types.py#AtmFile` —
 > and the other wire types exported from the package root.
+
+### Match the interface to the lambda schema
+
+The **lambda schema** is the definition of a lambda revision registered in an
+Onedata automation inventory. It specifies the execution settings, configuration
+parameters, arguments, and results. You configure it in the inventory's lambda
+editor; it is also included in an exported lambda JSON file. `pyproject.toml`
+defines the Python package and entry point, while the workflow schema defines
+tasks, stores, and their connections.
+
+The fields of your Python types must match the named entries in that lambda
+definition. For the types above:
+
+| Python field | Schema entry | How the handler uses it |
+|--------------|--------------|-------------------------|
+| `TaskConfig.algorithm` | `configParameterSpecs`: name `algorithm`, data type `string` | `ctx.config["algorithm"]` |
+| `JobArgs.file` | `argumentSpecs`: name `file`, data type `file`, requested attribute `fileId` | `job.args["file"]["fileId"]` |
+| `JobResult.result` | `resultSpecs`: name `result`, data type `object`, relay method `returnValue` | `return {"result": {...}}` |
+
+Each field corresponds to a named schema entry; the Python class names are only
+for your code. A `TypedDict` or `Literal` annotation does not create schema
+entries, supply defaults, or validate values at runtime. Declare required values,
+defaults, and allowed values in the schema, and use a
+[precondition](#validate-once-with-a-precondition) for handler-side checks that
+apply to the whole batch.
+
+The SDK does not check that the Python types and schema agree. For streamed
+results, see
+[Match stream names to the schema](streaming-logs-and-stats.md#match-stream-names-to-the-schema).
+
+For a complete example, compare the
+[checksum handler](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/src/calculate_checksum_mounted/handler.py)
+with its
+[lambda schema dump](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/calculate-checksum-mounted.json).
 
 ## Reach for context services
 
