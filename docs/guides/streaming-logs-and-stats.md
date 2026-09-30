@@ -75,7 +75,11 @@ stream.stream_items([item_a, item_b])          # batch append
 
 Each item is serialized as one JSON line. Use a stream (rather than the return
 value) when items are produced incrementally, when there are many of them, or
-when the schema delivers that result through `filePipe`.
+when the schema delivers that result through `filePipe`. The
+[echo handler](https://github.com/onedata/automation-examples/blob/develop/lambdas/echo/src/echo/handler.py)
+streams each result through `ctx.result_streamer(name).stream_item(value)` when
+`ctx.config["streamResults"]` is enabled; otherwise it returns the result in the
+response batch.
 
 > [!TIP]
 > **Source:** `onedata-lambda-sdk/onedata_lambda_sdk/streaming.py#ResultStreamer`
@@ -154,19 +158,31 @@ stats.stream_item(BytesProcessed.build(value=len(chunk)))
 now. Stream measurements through a streamer whose result is a `filePipe` result
 of type `timeSeriesMeasurement`.
 
-The builder's `unit` argument is metadata on the Python class. It is not included
-in the emitted measurement and does not configure units in Onedata. Declare the
-corresponding units in the lambda schema too — see
-[Match stream names to the schema](#match-stream-names-to-the-schema).
+> [!NOTE]
+> Note that the builder's `unit` argument is just metadata on the Python class.
+> It is a hint about what the values represent (for example, bytes). It is not
+> included in the emitted measurement and does not affect calculations or
+> convert values. Declare the corresponding unit in the lambda schema too — see
+> [Match stream names to the schema](#match-stream-names-to-the-schema).
 
 > [!TIP]
 > **Source:** `onedata-lambda-sdk/onedata_lambda_sdk/stats.py#TimeSeriesMeasurementBuilder`.
 
-### Report progress while processing a file
+### Progress updates while processing a file
 
-In your handler, emit a byte measurement after processing each chunk and a file
-measurement when the attempt ends. Here, `chunks` is your iterator of byte
-chunks and `process_chunk` is your processing function:
+Statistics can update only when the handler streams new measurements. When
+processing a file, the handler can split the work into **chunks** — portions of
+the file's bytes processed one at a time — and stream a measurement after each
+one. Larger chunks that take longer to process leave longer gaps between
+statistics updates.
+
+Processing smaller chunks and streaming a measurement after each one can make
+progress updates smoother. With a buffered stream, delivery to Oneprovider also
+depends on the [flush interval](#buffered-vs-unbuffered).
+
+The example below streams a byte measurement after each chunk and a file
+measurement when the processing attempt ends. Here, `chunks` is an iterator of
+byte chunks and `process_chunk` is the function that processes each chunk:
 
 ```python
 stats = ctx.result_streamer("stats")
@@ -178,16 +194,10 @@ finally:
     stats.stream_item(FilesProcessed.build(value=1))
 ```
 
-Each byte measurement is an **increment**: the size of the chunk just processed.
-Configure a `sum` aggregator for these counters in the workflow's
-time-series store. Sending a running total instead would count earlier bytes
-again when the measurements are summed.
-
-The position of the file measurement defines what it counts. Here, `finally`
-records a processing attempt on both success and failure. To count only
-successful files, emit the measurement after all processing succeeds, before
-returning the result, instead of in `finally`. Skip unwanted inputs before
-entering `try` so they are not counted.
+> [!NOTE]
+> Emitting `FilesProcessed` in `finally` counts processing attempts, including
+> failures. Emitting it only after processing succeeds counts successful files.
+> Inputs skipped before `try` are not counted.
 
 The handler can still return its usual result; measurements
 travel separately through `stats`. Adding statistics therefore does not require
@@ -196,6 +206,29 @@ adding a `stats` field to the handler's returned result type.
 For a complete example, see the
 [checksum lambda](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/src/calculate_checksum_mounted/handler.py)
 and its `on_bytes` callback.
+
+### How measurements are aggregated
+
+In the example above, each byte measurement contains the size of the chunk just
+processed. The workflow's time-series store combines measurements within time
+windows whose width is defined by the metric's resolution. Onedata provides
+the following aggregators, which determine the value recorded for each window:
+
+| Aggregator | Value recorded for the window |
+|------------|-------------------------------|
+| `sum` | Sum of all measurement values. |
+| `avg` | Arithmetic mean of the measurement values. |
+| `min` | Smallest measurement value. |
+| `max` | Largest measurement value. |
+| `first` | Value of the first measurement. |
+| `last` | Value of the last measurement. |
+
+> [!NOTE]
+> A metric's `resolution` sets its time-window width in seconds. Measurements
+> are grouped by their `timestamp`, so a window can contain measurements from
+> multiple jobs or batches. With `resolution = 0`, the window has no time limit:
+> the aggregator combines all measurements received for that metric into one
+> value.
 
 ## Match stream names to the schema
 
@@ -217,12 +250,10 @@ and `bytesProcessed`. Set their units to `none` for the file count and `bytes`
 for the byte count. See the complete
 [checksum lambda schema](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/calculate-checksum-mounted.json).
 
-In the workflow task, map `stats` to a time-series store and configure the series
-and their aggregators there. The
-[checksum workflow](https://github.com/onedata/automation-examples/blob/develop/workflows/calculate-checksums-mounted.json)
-shows the task's `timeSeriesStoreConfig` and result mappings. Defining builders
-and streaming measurements does not create that store or configure workflow
-charts.
+After adding measurement streaming to the handler, configure the task's
+time-series store in the workflow editor, map the `stats` result to it, and
+set up the series, aggregators, and charts in the GUI. For setup instructions,
+see [Configure statistics in the workflow editor](TODO-workflow-statistics-gui).
 
 ## What you get
 

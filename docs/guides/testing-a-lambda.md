@@ -11,10 +11,9 @@ source_commits:
 # Testing a lambda
 
 The SDK ships test helpers so you can verify a handler with plain `pytest`
-without Docker or a running provider. Mock any external calls made by your
-handler; the helpers do not block network access. There are two layers: **unit**
-tests that call your handler directly against an in-memory context, and **integration** tests
-that drive the *real* runtime end-to-end. Most lambdas want both.
+without Docker or a running provider. There are two layers: **unit** tests that
+call your handler directly against an in-memory context, and **integration**
+tests that drive the *real* runtime end-to-end. Most lambdas want both.
 
 ## When to use this
 
@@ -42,7 +41,8 @@ from the package root). Each layer targets a different seam:
 ## Unit-test the handler
 
 Build a synthetic context and jobs, call the handler, and assert on both its
-return value and its recorded side effects:
+return value and its recorded side effects, as in the
+[checksum unit tests](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/tests/test_handler.py):
 
 ```python
 from onedata_lambda_sdk.testing import build_job_context, build_jobs
@@ -111,7 +111,9 @@ per-job `__meta.traceId` the framework adds on the wire. `run_local` returns a
 
 This is the only layer that exercises wire parsing, `JobContext` construction,
 the buffered flusher writing files, envelope assembly, and real log-level
-filtering — the seam unit tests skip by design.
+filtering — the seam unit tests skip by design. The
+[checksum runtime test](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/tests/test_runtime.py)
+checks both the response envelope and the flushed statistics.
 
 > [!TIP]
 > **Source:** `onedata-lambda-sdk/onedata_lambda_sdk/testing.py#run_local`,
@@ -144,23 +146,33 @@ def test_bad_config_fails_batch():
 
 ## Test mounted file access without Oneclient
 
-Point `ONECLIENT_MOUNT_POINT` at a temporary directory and create files using
-the same id-based naming convention as Oneclient. The handler can then use
-`mounted_file_path` unchanged. This self-contained test uses a minimal handler
-that reads the file and returns its contents. In your lambda's tests, import
-your own handler and adjust the request and expected result to its interface.
+Point `ONECLIENT_MOUNT_POINT` at a temporary directory and create files at
+`<mount>/.__onedata__file_id__<file_id>`. The `.__onedata__file_id__` prefix,
+followed by the file's ID, is part of Oneclient's file lookup mechanism, not a
+naming convention: Oneclient recognizes it and resolves the file by ID.
+Creating regular files at these paths lets the handler use `mounted_file_path`
+unchanged in a test.
+
+For example, consider a lambda that reads a mounted file and returns its contents:
 
 ```python
 from pathlib import Path
 
-import pytest
 from onedata_lambda_sdk import Job, JobContext, mounted_file_path, per_job
-from onedata_lambda_sdk.testing import build_request, run_local
 
 @per_job
 def handle(job: Job[dict], ctx: JobContext[dict]) -> dict:
     path = mounted_file_path(job.args["file"]["fileId"])
     return {"content": Path(path).read_text(encoding="utf-8")}
+```
+
+You can test this handler with a temporary file whose ID is `f1`:
+
+```python
+from pathlib import Path
+
+import pytest
+from onedata_lambda_sdk.testing import build_request, run_local
 
 def test_mounted_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     mount = tmp_path / "mount"
@@ -175,15 +187,20 @@ def test_mounted_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert result.envelope == {"resultsBatch": [{"content": "hello"}]}
 ```
 
-`run_local` skips waiting for a real mount. This checks the handler and SDK
-together; it does not exercise Oneclient itself or provider permissions. The
-same temporary-directory setup also works with `build_jobs` and
+`run_local` skips waiting for a real mount, so the handler reads the temporary
+file through `mounted_file_path`. This tests the handler and SDK together;
+Oneclient and provider permissions are outside its scope. In your lambda's
+tests, import your own handler and adapt the request and expected result to
+its interface. The same temporary-directory setup works with `build_jobs` and
 `build_job_context` for a unit test. For a complete checksum example, see the
 [mounted lambda tests](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/tests/test_runtime.py).
 If your handler writes extended attributes, mock the xattr call to keep the test
 independent of host filesystem support, and assert the attribute name and value.
 
 ## Mock the provider for REST lambdas
+
+Mock any external calls made by your handler; the helpers do not block network
+access.
 
 A lambda that calls the Oneprovider REST API needs a stand-in server. The
 example suites use [`pytest-httpserver`](https://pytest-httpserver.readthedocs.io/)
@@ -196,13 +213,19 @@ filterwarnings = ["ignore::urllib3.exceptions.InsecureRequestWarning"]
 ```
 
 Point the handler at the mock server's URL (via the job args or config it reads)
-and assert on both the handler's results and the requests the server received.
+and assert on both the handler's results and the requests the server received,
+as in the
+[REST checksum tests](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-rest/tests/test_handler.py)
+and their
+[TLS fixtures](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-rest/tests/conftest.py).
 
 > [!TIP]
 > **Source:** worked suites in `automation-examples` —
-> `lambdas/calculate-checksum-mounted/tests/test_handler.py` (unit) and
-> `tests/test_runtime.py` (integration); the REST mock fixtures live in
-> `lambdas/calculate-checksum-rest/tests/conftest.py`.
+> [lambdas/calculate-checksum-mounted/tests/test_handler.py](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/tests/test_handler.py)
+> (unit) and
+> [lambdas/calculate-checksum-mounted/tests/test_runtime.py](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/tests/test_runtime.py)
+> (integration); the REST mock fixtures live in
+> [lambdas/calculate-checksum-rest/tests/conftest.py](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-rest/tests/conftest.py).
 
 ## What you get
 

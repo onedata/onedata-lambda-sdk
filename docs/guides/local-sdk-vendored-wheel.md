@@ -63,7 +63,9 @@ context, so `uv sync` resolves it the same way on your host and in the image —
 and it mirrors what the eventual PyPI install will do.
 
 > [!TIP]
-> **Source:** the bind-mount is in `lambda-base/templates/Dockerfile` (the
+> **Source:** the bind-mount is in the
+> [examples Dockerfile](https://github.com/onedata/automation-examples/blob/develop/Dockerfile),
+> copied from `lambda-base/templates/Dockerfile` (the
 > `--mount=type=bind,source=.,target=/build` line).
 
 ## Step 1 — Vendor the wheel
@@ -147,9 +149,9 @@ a single `vendor/…whl` and one `[tool.uv.sources]` entry in the root
 into the root `vendor/`, then `uv lock --refresh-package onedata-lambda-sdk`
 at the root.
 
-> [!TIP]
-> **Source:** `automation-examples/pyproject.toml` shows the workspace-level
-> vendored source.
+The [examples workspace configuration](https://github.com/onedata/automation-examples/blob/develop/pyproject.toml)
+shows the root `[tool.uv.sources]` table where a workspace-wide SDK override
+belongs.
 
 ## Switch back to the released SDK
 

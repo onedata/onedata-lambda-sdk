@@ -186,7 +186,9 @@ mode.
 `ONEDATA_LAMBDA_DEV=1` switches three behaviors for running the real runtime off
 a fixture: heartbeats are logged to stderr instead of POSTed, the stdout/stderr
 redirect is skipped, and the mount-wait is skipped. This is what lets
-`testing.run_local` and a hand-written `run_local.py` drive `run()` in-process —
+`testing.run_local` (as used in the
+[checksum runtime test](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/tests/test_runtime.py))
+and a hand-written `run_local.py` drive `run()` in-process —
 the same code path the image uses, minus the network and the mount.
 
 ## Errors become envelopes

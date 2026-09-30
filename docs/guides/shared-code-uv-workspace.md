@@ -40,7 +40,8 @@ Dockerfile, each lambda building into its own image with only the code it needs.
 ## The layout
 
 A workspace is a flat repository with two member directories and shared config
-at the root:
+at the root, as in
+[automation-examples](https://github.com/onedata/automation-examples/tree/develop):
 
 ```
 automation-examples/
@@ -66,14 +67,17 @@ build context, so the lock has to live there.
 
 > [!TIP]
 > **Source:** the canonical workspace is `automation-examples` — root
-> `automation-examples/pyproject.toml`, a shared package
-> `automation-examples/packages/checksum/pyproject.toml`, and a consuming lambda
-> `automation-examples/lambdas/calculate-checksum-mounted/pyproject.toml`.
+> [automation-examples/pyproject.toml](https://github.com/onedata/automation-examples/blob/develop/pyproject.toml),
+> a shared package
+> [automation-examples/packages/checksum/pyproject.toml](https://github.com/onedata/automation-examples/blob/develop/packages/checksum/pyproject.toml),
+> and a consuming lambda
+> [automation-examples/lambdas/calculate-checksum-mounted/pyproject.toml](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/pyproject.toml).
 
 ## Step 1 — Set up the workspace root
 
 The root `pyproject.toml` is a **virtual root**: it has no `[project]` section of
-its own — it only ties the members together and holds shared dev config.
+its own — it only ties the members together and holds shared dev config, as in
+the [examples workspace configuration](https://github.com/onedata/automation-examples/blob/develop/pyproject.toml).
 
 ```toml
 [tool.uv.workspace]
@@ -99,7 +103,9 @@ root and applies to every member.
 
 ## Step 2 — Add a shared package
 
-A shared package is a normal library member. The only Onedata-specific concern
+A shared package is a normal library member, such as
+[checksum](https://github.com/onedata/automation-examples/tree/develop/packages/checksum).
+The only Onedata-specific concern
 is shipping `py.typed` so consumers can type-check against it:
 
 ```toml
@@ -144,7 +150,10 @@ dependencies = [
 handler = "calculate_checksum_mounted.handler:handle"
 ```
 
-The handler then imports from `checksum` like any installed library.
+The [mounted checksum handler](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/src/calculate_checksum_mounted/handler.py)
+then imports from `checksum` like any installed library; its
+[package configuration](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/pyproject.toml)
+declares that dependency.
 
 ## Step 4 — Build one member
 

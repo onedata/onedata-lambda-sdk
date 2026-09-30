@@ -36,7 +36,9 @@ lambda and the foundation for the other authoring guides.
 
 ## Step 1 — Create the project layout
 
-A single-lambda repo is a normal Python package with a `src/` layout:
+A single-lambda repo is a normal Python package with a `src/` layout, like the
+[echo package](https://github.com/onedata/automation-examples/tree/develop/lambdas/echo)
+(which is a member of the examples workspace):
 
 ```
 my-lambda/
@@ -73,7 +75,9 @@ build-backend = "hatchling.build"
 ```
 
 The entry point is how the base image finds your code — at runtime it loads the
-single registered `onedata.lambda` and hands it to the SDK's `run()`. The build
+single registered `onedata.lambda` and hands it to the SDK's `run()`. The
+[echo package configuration](https://github.com/onedata/automation-examples/blob/develop/lambdas/echo/pyproject.toml)
+declares the same entry point and build backend. The build
 **fails** if zero or more than one entry point is declared, so this is a hard
 part of the contract, not a convention.
 
@@ -218,6 +222,8 @@ my-lambda/
 The image is ready to register as a lambda in Onedata (its schema —
 `argumentSpecs`, `resultSpecs`, resource limits — is authored alongside the
 workflow; see the automation platform docs in `onedata-dev-documentation`).
+For GUI setup, see
+[lambda configuration](https://onedata.org/docs/stable/user-guide/automation/#lambda-configuration).
 
 ## Next steps
 
