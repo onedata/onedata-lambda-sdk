@@ -149,10 +149,6 @@ a single `vendor/…whl` and one `[tool.uv.sources]` entry in the root
 into the root `vendor/`, then `uv lock --refresh-package onedata-lambda-sdk`
 at the root.
 
-The [examples workspace configuration](https://github.com/onedata/automation-examples/blob/develop/pyproject.toml)
-shows the root `[tool.uv.sources]` table where a workspace-wide SDK override
-belongs.
-
 ## Switch back to the released SDK
 
 Vendoring is temporary scaffolding — drop it once you no longer need the local

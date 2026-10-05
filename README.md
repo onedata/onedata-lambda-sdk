@@ -1,7 +1,7 @@
 # onedata-lambda-sdk
 
-The Python SDK for writing **[Onedata Automation lambdas][automation-lambdas]** — the containerized
-operations that run as job executors in [automation workflows][automation-workflows]. You write one
+The Python SDK for writing **[Onedata Automation lambdas](https://onedata.org/docs/stable/user-guide/automation/#lambda)** — the containerized
+operations that run as job executors in [automation workflows](https://onedata.org/docs/stable/user-guide/automation/#workflow). You write one
 [handler function](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/src/calculate_checksum_mounted/handler.py) per lambda;
 the SDK turns the raw OpenFaaS request into typed jobs, runs
 your handler, streams its results, sends the mandatory first heartbeat and keeps
@@ -31,11 +31,6 @@ The full authoring documentation lives in [`docs/`](docs/):
 - **[Runtime internals](docs/internals/runtime-and-lifecycle.md)** — for SDK
   maintainers.
 
-The platform-side contract this SDK implements — how Oneprovider invokes a
-lambda, the I/O and relay methods, heartbeats — is in the internal developer
-documentation under `docs/automation/internals/lambda/` in
-`onedata-dev-documentation`.
-
 ## Installation
 
 Requires Python 3.12 or newer.
@@ -60,6 +55,3 @@ Run `make help` for the full target list.
 `Job` / `JobContext`) and requires Oneprovider `21.02.5` or newer. A v3 lambda
 builds on the `onedata/lambda-base-slim:v3` base image — see
 [Lambda generations](docs/_overview.md#lambda-generations-v2-and-v3).
-
-[automation-lambdas]: https://onedata.org/docs/stable/user-guide/automation/#lambda
-[automation-workflows]: https://onedata.org/docs/stable/user-guide/automation/#workflow
