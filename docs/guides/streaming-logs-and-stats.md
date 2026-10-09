@@ -252,8 +252,8 @@ for the byte count. See the complete
 
 After adding measurement streaming to the handler, configure the task's
 time-series store in the workflow editor, map the `stats` result to it, and
-set up the series, aggregators, and charts in the GUI. For setup instructions,
-see [Configure statistics in the workflow editor](TODO-workflow-statistics-gui).
+set up the series, aggregators, and charts in the GUI.
+<!-- TODO: Add a link to the GUI guide for configuring statistics in the workflow editor. -->
 
 ## What you get
 
