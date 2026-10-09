@@ -12,7 +12,9 @@ source_commits:
 
 # Writing a handler
 
-A lambda's handler is one Python function. You write the logic for processing
+A lambda's handler is
+[one Python function](https://github.com/onedata/automation-examples/blob/develop/lambdas/demo/src/demo/handler.py).
+You write the logic for processing
 a job; the SDK turns the raw request into typed jobs, runs your function, and
 shapes the response. This guide covers the function itself — its signature, how
 to type its input and output, the services it is handed, and how failures are
@@ -131,31 +133,48 @@ What `@per_job` gives you that batch style does not:
 
 The generics on `Job[A]` and `JobContext[C]` are yours to fill. Declare the
 shapes with `TypedDict` so your editor and `mypy` check the handler against the
-lambda's declared interface:
+lambda's [declared interface](#match-the-interface-to-the-lambda-schema):
 
 ```python
 from typing import TypedDict
 from onedata_lambda_sdk import AtmFile
 
-class JobArgs(TypedDict):       # one entry of the lambda's argumentSpecs
+class JobArgs(TypedDict):       # fields correspond to argumentSpecs entries
     file: AtmFile
 
 class TaskConfig(TypedDict):    # the lambda's configParameterSpecs
     algorithm: str
 
-class JobResult(TypedDict):     # one entry of the lambda's resultSpecs
+class JobResult(TypedDict):     # fields correspond to returned resultSpecs entries
     result: dict
 ```
-
-These names must line up with the lambda's schema (its `argumentSpecs`,
-`configParameterSpecs`, `resultSpecs`) — the SDK does not validate that
-alignment for you, so keep the `TypedDict`s next to the handler as the readable,
-on-screen record of the contract. The `Atm*` types (`AtmFile`, `AtmException`,
-and the rest) mirror the JSON shapes that cross the wire.
 
 > [!TIP]
 > **Source:** `onedata-lambda-sdk/onedata_lambda_sdk/types.py#AtmFile` —
 > and the other wire types exported from the package root.
+
+### Match the interface to the lambda schema
+
+Keep these types next to the handler as a record of its interface. They need to
+match the named entries in the lambda schema definition.
+For the types above:
+
+| Python field | Schema entry | How the handler uses it |
+|--------------|--------------|-------------------------|
+| `TaskConfig.algorithm` | `configParameterSpecs`: name `algorithm`, data type `string` | `ctx.config["algorithm"]` |
+| `JobArgs.file` | `argumentSpecs`: name `file`, data type `file`, requested attribute `fileId` | `job.args["file"]["fileId"]` |
+| `JobResult.result` | `resultSpecs`: name `result`, data type `object`, relay method `returnValue` | `return {"result": {...}}` |
+
+Each field corresponds to a named schema entry; the Python class names are only
+for your code. The SDK's `Atm*` types (`AtmFile`, `AtmException`, and the rest)
+describe the JSON values passed between the lambda and Oneprovider.
+A `TypedDict` or `Literal` annotation does not create schema
+entries, supply defaults, or validate values at runtime. Declare required values,
+defaults, and allowed values in the schema, and use a
+[precondition](#validate-once-with-a-precondition) for handler-side checks that
+apply to the whole batch.
+
+The SDK does not check that the Python types and schema agree.
 
 ## Reach for context services
 
@@ -280,17 +299,6 @@ The precondition runs **once before any job is dispatched**. Raising
 the right outcome for a task-level error, rather than the same per-job failure
 repeated across every result.
 
-## Complete examples
-
-The fragments above are intentionally partial. For full, buildable handlers in
-both styles, read the worked examples:
-
-> [!TIP]
-> **Per-job, mounted file access:**
-> `automation-examples/lambdas/calculate-checksum-mounted/src/calculate_checksum_mounted/handler.py`
-> **Batch (one sleep shared across the batch):**
-> `automation-examples/lambdas/echo/src/echo/handler.py`
-
 ## What you get
 
 A single function that the SDK can run: typed against the lambda's contract,
@@ -298,3 +306,9 @@ returning results in the shape the provider expects, failing cleanly per job or
 per batch, and parallel when it helps. With the handler written, turn it into an
 image with [Single-lambda repo](single-lambda-repo.md), and verify it without
 Docker using [Testing a lambda](testing-a-lambda.md).
+
+For full working examples, see
+[calculate-checksum-mounted](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/src/calculate_checksum_mounted/handler.py)
+for a per-job handler and
+[echo](https://github.com/onedata/automation-examples/blob/develop/lambdas/echo/src/echo/handler.py)
+for a batch handler.

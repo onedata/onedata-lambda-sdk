@@ -50,7 +50,8 @@ metadata-light work and fast startup.
 
 With `mountOneclient: true`, an Oneclient sidecar mounts the space and the SDK
 gives you the path to any file by its id. The runtime waits for the mount to be
-ready before your handler runs, so you can open files directly:
+ready before your handler runs, so you can open files directly, as in the
+[mounted checksum handler](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/src/calculate_checksum_mounted/handler.py):
 
 ```python
 from onedata_lambda_sdk import Job, JobContext, per_job
@@ -89,14 +90,11 @@ xattr.xattr(path).set("checksum.sha256", value.encode())
 > what you declare; an undeclared import fails at runtime. This is the same rule —
 > and the same common porting break — as for `requests` in the REST section below.
 
-> [!TIP]
-> **Source:** the full mounted example is
-> `automation-examples/lambdas/calculate-checksum-mounted/src/calculate_checksum_mounted/handler.py`.
-
 ## Read through the REST API
 
 With `mountOneclient: false`, there is no filesystem — you call the Oneprovider
-data API using the context's `access_token` and `oneprovider_domain`:
+data API using the context's `access_token` and `oneprovider_domain`, as in the
+[REST checksum handler](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-rest/src/calculate_checksum_rest/handler.py):
 
 ```python
 import requests
@@ -150,9 +148,7 @@ Without a local `stat`, you must request any file attributes you need (`type`,
 > break.
 
 > [!TIP]
-> **Source:** the full REST example is
-> `automation-examples/lambdas/calculate-checksum-rest/src/calculate_checksum_rest/handler.py`,
-> and `ctx.access_token`/`ctx.oneprovider_domain` come from
+> **Source:** `ctx.access_token`/`ctx.oneprovider_domain` come from
 > `onedata-lambda-sdk/onedata_lambda_sdk/job.py#JobContext`.
 
 ## What you get

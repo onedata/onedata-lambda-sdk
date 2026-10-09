@@ -1,8 +1,9 @@
 # onedata-lambda-sdk
 
-The Python SDK for writing **Onedata Automation lambdas** — the containerized
-operations that run as job executors in automation workflows. You write one
-handler function; the SDK turns the raw OpenFaaS request into typed jobs, runs
+The Python SDK for writing **[Onedata Automation lambdas](https://onedata.org/docs/stable/user-guide/automation/#lambda)** — the containerized
+operations that run as job executors in [automation workflows](https://onedata.org/docs/stable/user-guide/automation/#workflow). You write one
+[handler function](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/src/calculate_checksum_mounted/handler.py) per lambda;
+the SDK turns the raw OpenFaaS request into typed jobs, runs
 your handler, streams its results, sends the mandatory first heartbeat and keeps
 the batch alive while it streams, and shapes the response the provider expects.
 
@@ -29,11 +30,6 @@ The full authoring documentation lives in [`docs/`](docs/):
   [file access](docs/guides/file-access.md).
 - **[Runtime internals](docs/internals/runtime-and-lifecycle.md)** — for SDK
   maintainers.
-
-The platform-side contract this SDK implements — how Oneprovider invokes a
-lambda, the I/O and relay methods, heartbeats — is in the internal developer
-documentation under `docs/automation/internals/lambda/` in
-`onedata-dev-documentation`.
 
 ## Installation
 

@@ -14,9 +14,11 @@ source_commits:
 
 # Onedata Lambda SDK
 
-`onedata-lambda-sdk` is the Python SDK for writing **Onedata Automation
-lambdas** — the containerized operations that run as job executors inside
-automation workflows. You write a single handler function; the SDK turns the
+`onedata-lambda-sdk` is the Python SDK for writing
+**[Onedata Automation lambdas](https://onedata.org/docs/stable/user-guide/automation/#lambda)**
+— the containerized operations that run as job executors inside
+[automation workflows](https://onedata.org/docs/stable/user-guide/automation/#workflow).
+You write one handler function per lambda; the SDK turns the
 raw OpenFaaS request into typed jobs, runs your handler, streams its results,
 sends the mandatory first heartbeat and keeps the batch alive while it streams,
 and shapes the response the provider expects. Everything between the wire and
@@ -68,7 +70,9 @@ graph TB
   types, and the test helpers. **Required**: the base loads `run()` from the SDK
   and the build fails if you don't declare it.
 - **Handler** — *your* code: a plain function registered as the single
-  `onedata.lambda` entry point. The only layer you write.
+  `onedata.lambda` entry point, as in the
+  [demo lambda](https://github.com/onedata/automation-examples/blob/develop/lambdas/demo/src/demo/handler.py).
+  The only layer you write.
 
 > [!IMPORTANT]
 > The boundary that matters is **handler vs. everything else**. The base image
@@ -195,7 +199,8 @@ def handle(job: Job[Args], ctx: JobContext[Config]) -> Result:
 handler — see
 [Type your arguments, config, and results](guides/writing-a-handler.md#type-your-arguments-config-and-results).
 `Job` carries that job's typed `args` and its `trace_id`; `JobContext` carries
-the typed task `config`, the read-only identity fields (space, user, provider,
+the typed [task](https://onedata.org/docs/stable/user-guide/automation/#task)
+`config`, the read-only identity fields (space, user, provider,
 tokens), and the runtime **services**:
 
 | Service | What it does | Guide |
@@ -224,8 +229,11 @@ of hand-rolling it.
   parallel.
 
 What the SDK does **not** do: decide *how* you reach Onedata files (mounted vs.
-REST — see [File access](guides/file-access.md)), or define the lambda schema
-itself (that is authored alongside the workflow, per the platform docs).
+REST — see [File access](guides/file-access.md)), or define the lambda schema.
+You configure the schema in the
+[GUI lambda editor](https://onedata.org/docs/stable/user-guide/automation/#lambda-configuration).
+It defines the lambda's contract: argument, result, and configuration parameter
+names, types, and constraints must agree with the handler's implementation.
 
 ## What's next
 
