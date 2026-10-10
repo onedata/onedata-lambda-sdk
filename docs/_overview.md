@@ -5,245 +5,272 @@ source_modules:
   - onedata-lambda-sdk/onedata_lambda_sdk/runtime.py
   - onedata-lambda-sdk/onedata_lambda_sdk/job.py
   - onedata-lambda-sdk/onedata_lambda_sdk/perjob.py
+  - onedata-lambda-sdk/onedata_lambda_sdk/streaming.py
   - lambda-base/index.py
-  - lambda-base/templates/Dockerfile
+  - lambda-base/build-lambda
+  - op-worker/src/modules/automation/task/executor/platforms/openfaas/atm_openfaas_task_executor.erl
+  - op-worker/src/modules/automation/task/handlers/atm_task_execution_job_handler.erl
 source_commits:
-  onedata-lambda-sdk: cf25bcd
-  lambda-base: 428785a
+  onedata-lambda-sdk: 49b1b0a
+  lambda-base: 7b36529
+  op-worker: 0e0f7f6579
 ---
 
+<!-- vale Google.Headings = NO -->
 # Onedata Lambda SDK
+<!-- vale Google.Headings = YES -->
 
 `onedata-lambda-sdk` is the Python SDK for writing
-**[Onedata Automation lambdas](https://onedata.org/docs/stable/user-guide/automation/#lambda)**
-— the containerized operations that run as job executors inside
-[automation workflows](https://onedata.org/docs/stable/user-guide/automation/#workflow).
-You write one handler function per lambda; the SDK turns the
-raw OpenFaaS request into typed jobs, runs your handler, streams its results,
-sends the mandatory first heartbeat and keeps the batch alive while it streams,
-and shapes the response the provider expects. Everything between the wire and
-your function is the SDK's job. (A long handler that does *not* stream still
-signals progress itself with `ctx.heartbeat()` — see
-[Writing a handler](guides/writing-a-handler.md).)
+[**Onedata automation lambdas**](https://onedata.org/docs/stable/glossary/#lambda-workflows):
+the containerized operations that process jobs in
+[automation workflows](https://onedata.org/docs/stable/glossary/#workflow).
+Oneprovider sends a lambda its jobs in **batches**, many jobs in one request.
+You write one handler function, and a schema that says what the function takes
+and gives back. Everything between the wire and your function is done for you:
+the base image receives the request and finds your handler, and the SDK turns
+the request into typed jobs, calls the handler, streams what it emits, keeps
+the batch alive, and shapes the response.
+
+To build a lambda right away, start with
+[Single-lambda repo](guides/single-lambda-repo.md).
 
 ## The three layers
 
-A lambda image is built from three layers, split by how often each changes
-and who owns it:
+A lambda image is built from three layers, split by who owns each and how
+often it changes. The diagram also shows the two sidecars: containers that
+the sidecar injector of the OpenFaaS deployment adds to the lambda's pod when
+the lambda's schema asks for them, the Result Streamer for a streamed result
+and Oneclient for mounted files.
 
 ```mermaid
-graph TB
-    OP[🖥️ Oneprovider]
-
-    subgraph Image["🐳 Lambda Docker Image"]
-        Base["🐕 lambda-base<br/>watchdog + index.py bootstrap"]
-        SDK["🧰 onedata-lambda-sdk SDK<br/>run() + ctx services"]
-        Handler["✍️ Handler<br/>your handle() function"]
+---
+config:
+  flowchart:
+    wrappingWidth: 400
+---
+flowchart TD
+    %% Layout: the batch edge ends at the image's border, so that it doesn't cut
+    %% through the title; it lands above the first node of the subgraph. The sidecar
+    %% has no edge back to Oneprovider: it would close a cycle, and mermaid 10.9
+    %% then draws Oneprovider at the bottom. wrappingWidth keeps a node's label on
+    %% its lines in mermaid 11 and newer, which wrap at 200 px; 10.9 doesn't wrap.
+    Provider["🏢 Oneprovider"]
+    subgraph Image["🐳 lambda image"]
+        Base["lambda-base<br/>the index.py bootstrap"]
+        Sdk["onedata-lambda-sdk<br/>run() + the context's services"]
+        Handler["handler<br/>your function"]
     end
+    Streamer["📡 Result Streamer sidecar<br/>relays the files to Oneprovider"]
+    Oneclient["💻 Oneclient sidecar"]
 
-    RS["📤 Result Streamer sidecar"]
-    OC["📁 Oneclient sidecar"]
+    Provider -->|"job batch over HTTP"| Image
+    Base -->|"run(handler, raw)"| Sdk
+    Sdk -->|"calls"| Handler
+    Handler -->|"asks the context for services"| Sdk
+    Sdk -.->|"writes the stream files under /out"| Streamer
+    Handler -.->|"files under the mount"| Oneclient
 
-    OP -->|"HTTP job batch"| Base
-    Base -->|"run(handler, raw)"| SDK
-    SDK -->|"invokes"| Handler
-    Handler -->|"uses"| SDK
-    Handler -.->|"writes /out/ files"| RS
-    Handler -.->|"reads/writes files"| OC
-
-    classDef ours fill:#4ECDC4,stroke:#0B7285,color:#000
-    classDef yours fill:#FFE4B5,stroke:#E8890C,color:#000
-    classDef external fill:#A8DADC,stroke:#1864AB,color:#000
-    class Base,SDK ours
-    class Handler yours
-    class OP,RS,OC external
-    style Image fill:#EAFBF9,stroke:#0B7285,color:#000
+    classDef internal fill:#98f0ee,stroke:#076261,stroke-width:1.5px,color:#000000,font-weight:600
+    classDef user fill:#fedfb9,stroke:#805307,stroke-width:1.5px,color:#000000,font-weight:600
+    classDef external fill:#bfc5cb,stroke:#445160,stroke-width:1.5px,stroke-dasharray:5 3,color:#000000,font-weight:600
+    classDef group fill:none,stroke:#848d97,stroke-width:1px
+    class Base,Sdk internal
+    class Handler user
+    class Provider,Streamer,Oneclient external
+    class Image group
 ```
 
-- **Base image** (`lambda-base`) — the OS, Python, the OpenFaaS watchdog, and
-  a thin, SDK-free bootstrap (`index.py`) that loads your handler and the SDK's
-  runtime. It changes rarely and is shared by every lambda. You build on it with
-  a one-line `FROM` and never edit its build logic.
-- **SDK** (`onedata-lambda-sdk`, this repo) — the runtime contract
-  (`run(handler, raw)`), the handler API (`Job`, `JobContext`), the
-  context-vended services (heartbeat, logging, result streaming), the wire
-  types, and the test helpers. **Required**: the base loads `run()` from the SDK
-  and the build fails if you don't declare it.
-- **Handler** — *your* code: a plain function registered as the single
+- **Base image** (`lambda-base`) — the OS, Python, the build script, and a
+  bootstrap (`index.py`) that finds your handler and hands the request to the
+  SDK. It changes rarely, and every lambda shares it: you build on it with a
+  `FROM` line and never edit its build logic.
+- **SDK** (`onedata-lambda-sdk`) — the runtime (`run()`), the handler API
+  (`Job`, `JobContext`), the services a handler asks its context for, the
+  types of the data a lambda exchanges, and the test helpers. The image build
+  fails when the lambda doesn't declare it as a dependency. Its version pins
+  the contract with Oneprovider: the shape of the request and the response,
+  the heartbeat protocol, the format of the streams.
+- **Handler** — your code: a function registered as the package's one
   `onedata.lambda` entry point, as in the
   [demo lambda](https://github.com/onedata/automation-examples/blob/develop/lambdas/demo/src/demo/handler.py).
-  The only layer you write.
+  It's the only layer you write.
 
-> [!IMPORTANT]
-> The boundary that matters is **handler vs. everything else**. The base image
-> and the SDK are framework; your handler is the only code you own. Most of this
-> doc set is about that one function and the services it is handed.
+## What you write
 
-## Lambda generations: v2 and v3
+Two things are yours: the handler, and the lambda's schema, which you
+configure in the lambda editor of the Onedata GUI.
 
-Throughout these docs (and the repo) you will see **v2** and **v3**. They name
-the **lambda generation** — the model a lambda is built against. A generation
-pins two things together:
+A handler comes in two shapes:
 
-- **The handler shape** — v3 is `run` / `@per_job` / `Job` / `JobContext`
-  (this doc set); v2 was a single `handle(request, heartbeat_callback)`.
-- **The base image tag** — a v3 lambda builds on `onedata/lambda-base-slim:v3`.
+```python
+# Per-job: the SDK runs the loop, and you handle one job at a time.
+@per_job
+def handle(job: Job[JobArgs], ctx: JobContext[TaskConfig]) -> JobResult:
+    ...
 
-**v3 is the current generation and the only one these docs cover.**
-`onedata-lambda-sdk` is v3-only; v2 lambdas still run, but new lambdas are
-written for v3. See [Compatibility](../README.md#compatibility) for the
-Oneprovider line v3 targets.
+# Batch: you get the whole batch and return a list of the same length.
+def handle(jobs: list[Job[JobArgs]], ctx: JobContext[TaskConfig]) -> list[JobResult]:
+    ...
+```
 
-> [!NOTE]
-> The `v3` in a REST URL such as `/api/v3/oneprovider/data/...` is **unrelated** —
-> that is the Oneprovider data-API version, not the lambda generation.
+Write the per-job shape unless the work is batch-level by nature, such as one
+call that covers every job;
+[Writing a handler](guides/writing-a-handler.md#choose-a-shape-per-job-or-batch)
+compares the two.
 
-## Why the SDK owns the runtime
+`JobArgs`, `TaskConfig` and `JobResult` are your own `TypedDict`s. A `Job`
+carries one job's `args` and its `trace_id`. The `JobContext` is shared by the
+whole batch: it carries the `config` of the task, what identifies the run (the
+user, the space, the workflow execution, Oneprovider and Onezone, an access
+token), and the services below. Each field is described on the class, in
+[`job.py`](https://github.com/onedata/onedata-lambda-sdk/blob/develop/onedata_lambda_sdk/job.py).
 
-<sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/runtime.py#run`</sub>
+| Service | What it does | Guide |
+|---|---|---|
+| `ctx.logger(name)` | writes entries to an audit log, filtered by the log level of the workflow execution | [Streaming logs and stats](guides/streaming-logs-and-stats.md) |
+| `ctx.result_streamer(name)` | appends results or time-series measurements to a stream | [Streaming logs and stats](guides/streaming-logs-and-stats.md) |
+| `ctx.heartbeat()` | tells Oneprovider that the batch is alive | [Writing a handler](guides/writing-a-handler.md#keep-a-long-job-alive) |
 
-In earlier lambda images the per-request orchestration — heartbeats, output
-capture, mount-waiting — lived in the base image's entry point. In
-[v3](#lambda-generations-v2-and-v3) it lives in the SDK's `run()`, and the base
-image's `index.py` is a thin bootstrap that just calls it. Three consequences
-worth knowing:
+Because the context hands the services out, a test replaces them with
+recorders in memory and leaves the handler as it is; see
+[Testing a lambda](guides/testing-a-lambda.md).
 
-- **The runtime versions with the contract, not the image.** The wire shape,
-  the heartbeat protocol, and the result-relay format are SDK concerns; pinning
-  the SDK version pins all of them together. A base-image rebuild is no longer
-  needed to evolve the contract.
-- **Services are vended by the context, not imported.** Your handler receives a
-  `JobContext` and asks it for what it needs — `ctx.logger(name)`,
-  `ctx.result_streamer(name)`, `ctx.heartbeat()`. Because the runtime constructs
-  these, they can hook into the shared streaming flusher and the heartbeat path,
-  and they are swapped for in-memory fakes under test without touching your code.
-- **Failures always become a well-formed response.** Even a broken handler
-  import or a malformed request is caught and returned as a top-level
-  `{"exception": ...}` envelope, so the provider never sees a naked crash.
+The schema says what Oneprovider sends to the lambda and what it expects back.
+Kept as a file, it's JSON, and the table uses the names of its keys. Each
+part has its counterpart in the handler:
+
+| In the schema | In the handler | Guide |
+|---|---|---|
+| `argumentSpecs` | the keys of `job.args` | [Writing a handler](guides/writing-a-handler.md) |
+| `configParameterSpecs` | the keys of `ctx.config` | [Writing a handler](guides/writing-a-handler.md) |
+| a result relayed as `returnValue` | a key of the dict the handler returns for a job | [Writing a handler](guides/writing-a-handler.md) |
+| a result relayed as `filePipe` | the name passed to `ctx.result_streamer` or `ctx.logger` | [Streaming logs and stats](guides/streaming-logs-and-stats.md) |
+| `mountOneclient` | whether the handler reads files under a mounted path or over REST | [File access](guides/file-access.md) |
+
+The schema and the handler must agree by name. For a whole pair, see the
+[handler](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/src/calculate_checksum_mounted/handler.py)
+of the checksum lambda and
+[its schema](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/calculate-checksum-mounted.json).
+
+> [!WARNING]
+> **Nothing compares the handler with the schema** before a job runs: a
+> `TypedDict` is a hint for the type checker. An argument the schema doesn't
+> declare is a `KeyError` in the handler, and a declared result that the
+> returned dict lacks fails the job. Items streamed under a name the schema
+> doesn't declare never reach Oneprovider.
 
 ## How a job batch flows
 
-Oneprovider does not call your handler per job — it POSTs a whole **batch** of
-jobs (one shared context plus a list of per-job arguments) and expects a batch
-of results back. The lifecycle of one request:
+<sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/runtime.py#run`</sub>
+
+A request carries one shared context and a list of per-job arguments, and
+Oneprovider expects a list of results back, one per job. The diagram follows
+one batch that succeeds; when a step fails, the response carries an exception
+instead of results.
 
 ```mermaid
+---
+config:
+  flowchart:
+    rankSpacing: 30
+    wrappingWidth: 400
+    subGraphTitleMargin:
+      top: 0
+      bottom: 8
+---
 flowchart TD
-    OP[🖥️ Oneprovider] -->|"POST batch · ctx + argsBatch"| Base[🐕 index.py bootstrap]
-    Base -->|"run(handler, raw)"| R1
+    %% Layout: Oneprovider is drawn once, at the bottom, where everything returns;
+    %% as the source at the top it would close a cycle, which mermaid 10.9 tangles.
+    %% The steps are declared in the subgraph and their edges below it, so that the
+    %% heartbeat edge comes before "S4 --> S5" and runs down the left side.
+    %% "S4 ~~~ Streamer" balances it on the right and keeps the steps in one column.
+    %% wrappingWidth keeps a node's label on its lines in mermaid 11 and newer,
+    %% which wrap at 200 px; 10.9 doesn't wrap.
+    Request(["📥 POST from Oneprovider<br/>ctx + argsBatch"]) --> Bootstrap["index.py bootstrap"]
+    Bootstrap ---> Run
 
-    subgraph Runtime["🧰 SDK runtime · run()"]
-        direction TB
-        R1[1 · redirect stdout/stderr] --> R2[2 · await Oneclient mount]
-        R2 --> R3[3 · parse request]
-        R3 --> R4[4 · first heartbeat]
-        R4 --> R5[5 · build Jobs + JobContext]
-        R5 --> R6[6 · call handler — your code]
-        R6 --> R7[7 · assemble resultsBatch]
+    subgraph Run["the SDK's run(handler, raw)"]
+        S1["1 · redirect stdout and stderr"]
+        S2["2 · wait for the Oneclient mount<br/>if the lambda mounts Oneclient"]
+        S3["📥 3 · parse the request"]
+        S4["💓 4 · send the first heartbeat"]
+        S5["5 · build the jobs and the context"]
+        S6["6 · call the handler<br/>your code"]
+        S7["📤 7 · assemble the response, drain the streams"]
     end
 
-    R4 -.->|"heartbeats"| OP
-    R6 -.->|"stream items"| Out[📤 /out streams · sidecar]
-    R7 -->|"envelope"| Base
-    Base -->|"stdout response"| OP
+    S1 --> S2 --> S3 --> S4
+    S4 -.->|"💓 heartbeats, from here on"| Provider["🏢 Oneprovider"]
+    S4 --> S5 --> S6 --> S7
+    S4 ~~~ Streamer
+    S6 -.->|"items streamed via ctx,<br/>to files under /out"| Streamer["📡 Result Streamer sidecar"]
+    S7 -->|"response, written to stdout by index.py"| Provider
+    Streamer -.->|"relays"| Provider
 
-    classDef ours fill:#4ECDC4,stroke:#0B7285,color:#000
-    classDef yours fill:#FFE4B5,stroke:#E8890C,color:#000
-    classDef external fill:#A8DADC,stroke:#1864AB,color:#000
-    class Base,R1,R2,R3,R4,R5,R7 ours
-    class R6 yours
-    class OP,Out external
-    style Runtime fill:#EAFBF9,stroke:#0B7285,color:#000
+    classDef main fill:#98f0ee,stroke:#076261,stroke-width:1.5px,color:#000000,font-weight:600
+    classDef user fill:#fedfb9,stroke:#805307,stroke-width:1.5px,color:#000000,font-weight:600
+    classDef external fill:#bfc5cb,stroke:#445160,stroke-width:1.5px,stroke-dasharray:5 3,color:#000000,font-weight:600
+    classDef port fill:#fff,stroke:#888,color:#333,stroke-dasharray:4 3
+    classDef group fill:none,stroke:#848d97,stroke-width:1px
+    class Bootstrap,S1,S2,S3,S4,S5,S7 main
+    class S6 user
+    class Provider,Streamer external
+    class Request port
+    class Run group
 ```
 
-1. The base bootstrap reads the request from stdin and calls
-   `run(handler, raw)`.
+- **The mount wait (2) lasts only until the mount is ready.** It ends as soon
+  as the mounted directory shows its content, and fails the batch after
+  120 s. A lambda that doesn't mount Oneclient skips it.
+- **Streams are drained (7) before the response leaves.** Items still queued are
+  written first, and one that can't be written fails the batch.
 
-   <sub>source: `lambda-base/index.py#main`</sub>
+## What the SDK guarantees
 
-2. `run()` redirects the process's stdout/stderr to a file so a stray `print`
-   cannot corrupt the response.
-3. If the lambda uses a mounted Oneclient, it waits for the mount to become
-   ready **before doing anything else** — even before parsing the request. This
-   wait can take up to ~120 s, so it comes first; lambdas without a mount skip it.
-4. It parses the request, then delivers the **mandatory first heartbeat** —
-   telling Oneprovider the batch actually started — and vends a throttled
-   `heartbeat()` for the rest of the run.
-5. It builds the typed `Job` list and the shared `JobContext`, then calls your
-   handler.
+For every handler:
 
-   <sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/runtime.py#_build_jobs_and_context`</sub>
-
-6. Your handler runs (this is the only step you write).
-7. `run()` wraps the handler's return value in a `{"resultsBatch": [...]}`
-   envelope, drains any buffered output streams, and returns it; the base writes
-   it to stdout for the provider.
-
-## What you write, and what you get
-
-Your handler comes in two shapes, both covered in
-[Writing a handler](guides/writing-a-handler.md):
-
-```python
-# Batch style — you get the whole batch and return a list the same length.
-def handle(jobs: list[Job[Args]], ctx: JobContext[Config]) -> list[Result]:
-    ...
-
-# Per-job style — the SDK runs the loop; you handle one job at a time.
-@per_job(max_workers=10)
-def handle(job: Job[Args], ctx: JobContext[Config]) -> Result:
-    ...
-```
-
-`Args`, `Config`, and `Result` are your own `TypedDict`s, declared next to the
-handler — see
-[Type your arguments, config, and results](guides/writing-a-handler.md#type-your-arguments-config-and-results).
-`Job` carries that job's typed `args` and its `trace_id`; `JobContext` carries
-the typed [task](https://onedata.org/docs/stable/user-guide/automation/#task)
-`config`, the read-only identity fields (space, user, provider,
-tokens), and the runtime **services**:
-
-| Service | What it does | Guide |
-|---------|--------------|-------|
-| `ctx.heartbeat()` | Signal progress on a long job (throttled by the runtime) | [Writing a handler](guides/writing-a-handler.md) |
-| `ctx.logger(name)` | Emit severity-filtered audit-log entries | [Streaming logs and stats](guides/streaming-logs-and-stats.md) |
-| `ctx.result_streamer(name)` | Append results / time-series measurements to a stream | [Streaming logs and stats](guides/streaming-logs-and-stats.md) |
-
-These are the things you would otherwise reimplement in every lambda — a
-heartbeat loop, an output writer, a log formatter. Reach for the service instead
-of hand-rolling it.
-
-## What the framework guarantees
-
-- **Per-job failure isolation** (with `@per_job`) — one job that raises becomes
-  an `AtmException` entry for *that job only*; the rest of the batch still
-  returns. See [Writing a handler](guides/writing-a-handler.md#failures).
-- **Expected vs. unexpected errors** — raising `JobException` reports a clean
-  message; any other exception is treated as a bug and reported with a full
+- **Every exception becomes a well-formed response.** A malformed request, a
+  handler that raises or calls `sys.exit()`, even a handler module that
+  doesn't import (the base image's bootstrap catches that one): Oneprovider
+  gets an exception to record. Only a process that is killed answers nothing.
+  A failed job shows in the task's audit log, under the job's `trace_id`.
+- **An expected failure reads cleanly.** A `JobException` is reported as its
+  message. Any other exception counts as a bug and is reported with its
   traceback.
-- **Output integrity** — stdout/stderr are redirected during the run, so only
-  the serialized response reaches the provider.
-- **Liveness** — the first heartbeat is mandatory and automatic; the services
-  heartbeat as they flush, so a streaming handler stays alive without extra code.
-- **Result ordering** — results come back in input order even when jobs run in
-  parallel.
+- **A `print` can't corrupt the response.** Whatever the lambda's process
+  writes to stdout and stderr goes to a file inside the container
+  (`/tmp/lambda.out`), which the workflow doesn't show: to report something,
+  a handler uses `ctx.logger`.
+- **The batch stays alive while the handler streams.** The SDK sends the first
+  heartbeat, which tells Oneprovider that the batch started, and further ones
+  as items are written to a stream, at most one per tenth of the timeout.
 
-What the SDK does **not** do: decide *how* you reach Onedata files (mounted vs.
-REST — see [File access](guides/file-access.md)), or define the lambda schema.
-You configure the schema in the
-[GUI lambda editor](https://onedata.org/docs/stable/user-guide/automation/#lambda-configuration).
-It defines the lambda's contract: argument, result, and configuration parameter
-names, types, and constraints must agree with the handler's implementation.
+What `@per_job` adds:
+
+- **A failed job doesn't fail its batch.** A job that raises becomes an
+  exception entry for that job alone, and the rest of the batch returns its
+  results. A retry of the lane run still processes the whole batch again; see
+  [failures](guides/writing-a-handler.md#failures).
+- **Each completed job counts as progress.** The SDK asks for a heartbeat
+  after every job.
+- **Results keep the order of the jobs**, also when `max_workers` runs the
+  jobs in parallel.
+
+> [!WARNING]
+> **A batch without heartbeats fails.** Oneprovider marks a batch as failed when
+> its last heartbeat is older than `ctx.timeout_seconds`. A batch handler, or a
+> job that works that long without streaming, calls `ctx.heartbeat()` itself;
+> see
+> [Keep a long job alive](guides/writing-a-handler.md#keep-a-long-job-alive).
 
 ## What's next
 
 | Goal | Start with |
-|------|------------|
-| Write your first handler | [Writing a handler](guides/writing-a-handler.md) |
-| Ship one lambda from a single repo | [Single-lambda repo](guides/single-lambda-repo.md) |
-| Maintain several lambdas with shared code | [Shared code in a uv workspace](guides/shared-code-uv-workspace.md) |
-| Build a lambda against a locally-changed SDK | [Using a vendored SDK wheel](guides/local-sdk-vendored-wheel.md) |
-| Test a handler without Docker | [Testing a lambda](guides/testing-a-lambda.md) |
+|---|---|
+| Build your first lambda, from an empty directory to an image | [Single-lambda repo](guides/single-lambda-repo.md) |
+| Learn the handler's contract: shapes, types, failures, parallelism | [Writing a handler](guides/writing-a-handler.md) |
 | Emit logs, statistics, or streamed results | [Streaming logs and stats](guides/streaming-logs-and-stats.md) |
-| Read and write Onedata files | [File access](guides/file-access.md) |
-| Understand the runtime internals | [Runtime and lifecycle](internals/runtime-and-lifecycle.md) |
+| Read Onedata files from a handler | [File access](guides/file-access.md) |
+| Test a handler without Docker | [Testing a lambda](guides/testing-a-lambda.md) |
+| Maintain several lambdas with shared code | [Shared code in a uv workspace](guides/shared-code-uv-workspace.md) |
+| Change the SDK itself | [CONTRIBUTING](../CONTRIBUTING.md) |

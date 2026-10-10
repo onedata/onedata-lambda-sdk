@@ -1,173 +1,140 @@
 ---
-audience: integrator
+audience: maintainer
 source_modules:
-  - automation-examples/pyproject.toml
   - lambda-base/templates/Dockerfile
+  - lambda-base/build-lambda
   - onedata-lambda-sdk/pyproject.toml
 source_commits:
-  automation-examples: 1a21949
-  lambda-base: 428785a
-  onedata-lambda-sdk: cf25bcd
+  lambda-base: 1585b2d
+  onedata-lambda-sdk: 49b1b0a
 ---
 
 # Using a vendored SDK wheel
 
-You sometimes need to build a lambda against a *locally changed* SDK — for
-example, to test an SDK fix in a real lambda before that fix is released. The way
-to do it is to vendor the SDK as a wheel inside the lambda's build context.
+A lambda image built on an SDK that isn't released yet: the SDK goes into the
+lambda's repository as a wheel, because the image build sees nothing outside
+that repository.
 
 ## When to use this
 
-- You are changing the SDK and want a lambda to build against your local copy.
-- You are validating an SDK fix in a lambda before that fix ships to PyPI.
-- You need the same SDK version to resolve **identically on your host and inside
-  `docker build`** — which an editable path cannot guarantee (see below).
+You changed the SDK, and the change has to be seen in a lambda's image: it
+touches what the tests leave out, such as the output redirect or a real
+heartbeat. For tests on the host alone, an
+[editable path](#iterate-on-the-host-with-an-editable-path) is quicker.
 
-> [!NOTE]
-> **Prerequisites.** A working lambda repo ([Single-lambda repo](single-lambda-repo.md))
-> or workspace ([Shared code in a uv workspace](shared-code-uv-workspace.md)),
-> `uv`, and a local checkout of `onedata-lambda-sdk` to build the wheel from.
+## Prerequisites
+
+- A checkout of `onedata-lambda-sdk` with your change.
+- A lambda repository that builds, as
+  [Single-lambda repo](single-lambda-repo.md) leaves it.
+- uv and Docker.
 
 ## Why a wheel, and not a path
 
-The obvious move — point `uv` at your local SDK checkout with
-`{ path = "../onedata-lambda-sdk" }` — fails at image build time. The canonical
-Dockerfile bind-mounts **only the build context** (`source=.` → `/build`), so
-anything outside the lambda's own directory is invisible during `docker build`. A
-sibling `../onedata-lambda-sdk` is outside that context.
+<sub>source: `lambda-base/templates/Dockerfile`</sub>
 
-```mermaid
-graph TB
-    subgraph Host["💻 Host filesystem"]
-        SDK["🧰 onedata-lambda-sdk/<br/>(SDK checkout)"]
+Pointing uv at the checkout, with `{ path = "../onedata-lambda-sdk" }`, works on
+the host and fails in `docker build`. The lambda's Dockerfile mounts only the
+build context, the repository that holds the lambda, and a sibling checkout is
+outside it. A wheel under `vendor/` is inside, so the SDK resolves the same way
+on the host and in the image.
 
-        subgraph Ctx["🐳 docker build context = my-lambda/ only"]
-            Proj["📄 pyproject.toml<br/>[tool.uv.sources]"]
-            Wheel["📦 vendor/...whl"]
-        end
-    end
+## 1. Vendor the wheel
 
-    Proj -->|"path = vendor/...whl ✅ resolves"| Wheel
-    Proj -.->|"path = ../onedata-lambda-sdk ❌ outside context"| SDK
-
-    classDef ours fill:#4ECDC4,stroke:#0B7285,color:#000
-    classDef data fill:#E6E6FA,stroke:#5B4B8A,color:#000
-    class SDK ours
-    class Proj,Wheel data
-    style Ctx fill:#EAFBF9,stroke:#0B7285,color:#000,stroke-dasharray: 6 4
-    style Host fill:#F8F9FA,stroke:#868E96,color:#000
-```
-
-A wheel placed under `vendor/` *inside* the lambda directory is part of the
-context, so `uv sync` resolves it the same way on your host and in the image —
-and it mirrors what the eventual PyPI install will do.
-
-> [!TIP]
-> **Source:** the bind-mount is in the
-> [examples Dockerfile](https://github.com/onedata/automation-examples/blob/develop/Dockerfile),
-> copied from `lambda-base/templates/Dockerfile` (the
-> `--mount=type=bind,source=.,target=/build` line).
-
-## Step 1 — Vendor the wheel
-
-Build a wheel from your SDK checkout and drop it into the lambda's `vendor/`
-directory:
+Build the wheel in the SDK's checkout and copy it into the lambda's
+repository:
 
 ```bash
 cd /path/to/onedata-lambda-sdk
-uv build --wheel                       # produces dist/onedata_lambda_sdk-1.0.0-py3-none-any.whl
+rm -rf dist
+uv build --wheel
 mkdir -p /path/to/my-lambda/vendor
 cp dist/onedata_lambda_sdk-*.whl /path/to/my-lambda/vendor/
 ```
 
-Then point `[tool.uv.sources]` at the wheel, keeping the normal version
-constraint in `dependencies`:
+`dist/` is emptied first, because `uv build` leaves the wheels of earlier
+versions there, and the copy would take them along.
+
+In the lambda's `pyproject.toml`, point uv at the file, whose name carries the
+SDK's version, and leave `dependencies` as it is:
 
 ```toml
-[project]
-dependencies = ["onedata-lambda-sdk>=1.0"]
-
 [tool.uv.sources]
-onedata-lambda-sdk = { path = "vendor/onedata_lambda_sdk-1.0.0-py3-none-any.whl" }
+onedata-lambda-sdk = { path = "vendor/onedata_lambda_sdk-1.1.0-py3-none-any.whl" }
 ```
-
-The `>=1.0` constraint is what resolves from PyPI once you remove the source, so
-leave it untouched — only the `[tool.uv.sources]` line is temporary.
 
 ```bash
-uv lock && uv sync
+uv lock
+uv sync
 ```
 
-You should see `uv` resolve `onedata-lambda-sdk` from the local wheel path.
+`uv.lock` now names the wheel's path as the source of `onedata-lambda-sdk`,
+and the image builds with it, as in
+[step 7 of Single-lambda repo](single-lambda-repo.md#7-build-the-image).
 
-## Step 2 — Refresh after changing the SDK
+The run of that step is in dev mode, which turns off the redirect, the wait
+for a mount and the heartbeat. To see a change of one of those at work, push
+the image to `docker.onedata.org`, the team's private registry, and run the
+lambda in a workflow of a test deployment:
 
-Each time you change the SDK, rebuild the wheel and relock. Doing it by hand is
-three commands — most repos wrap them in a `make vendor-sdk` target:
+```bash
+docker tag my-lambda:dev docker.onedata.org/my-lambda:dev
+docker push docker.onedata.org/my-lambda:dev
+```
+
+## 2. Refresh the wheel after a change
+
+After each change of the SDK, rebuild the wheel, replace the vendored one, and
+lock again. In the lambda's repository:
 
 ```bash
 rm -f vendor/onedata_lambda_sdk-*.whl
-( cd /path/to/onedata-lambda-sdk && uv build --wheel )
+( cd /path/to/onedata-lambda-sdk && rm -rf dist && uv build --wheel )
 cp /path/to/onedata-lambda-sdk/dist/onedata_lambda_sdk-*.whl vendor/
 uv lock --refresh-package onedata-lambda-sdk
+uv sync
 ```
 
-> [!WARNING]
-> The `--refresh-package onedata-lambda-sdk` is **not optional** when the
-> version number is unchanged. The lockfile records the wheel by path with a
-> content hash; a plain `uv lock` keeps the cached hash, and the next `uv sync`
-> then fails with a hash mismatch against your freshly rebuilt wheel.
-> `--refresh-package` forces `uv` to re-hash it.
+When the change includes the SDK's version number, the wheel's name changes
+with it: point `[tool.uv.sources]` at the new file before you lock.
 
-> [!TIP]
-> **Source:** the `vendor-sdk` target in `lambda-test/Makefile` automates exactly
-> these steps.
+`--refresh-package` makes uv hash the new wheel: while the version number is
+the same, a plain `uv lock` keeps the hash of the old one.
 
-## The editable escape hatch
+## 3. Switch back to the released SDK
 
-For fast local iteration *without Docker* — running tests or `run_local` against
-the SDK as you edit it — you can temporarily swap the wheel for an editable path:
+When the change is released, or the test is done:
+
+1. Delete the `[tool.uv.sources]` entry of `onedata-lambda-sdk`.
+2. Delete `vendor/`.
+3. Run `uv lock`, then `uv sync`.
+
+The dependency in `dependencies` then resolves from PyPI as before.
+
+## Iterate on the host with an editable path
+
+For host-side tests and `run_local`, an editable source saves the rebuild:
+every edit of the SDK takes effect at once.
 
 ```toml
 [tool.uv.sources]
 onedata-lambda-sdk = { path = "../onedata-lambda-sdk", editable = true }
 ```
 
-SDK edits then take effect with no rebuild. The trade-off is exactly the one from
-"Why a wheel": `docker build` will fail because the path is outside the build
-context. Switch back to the wheel before building an image.
-
-> [!TIP]
-> Use editable while iterating on SDK code with host-side tests; switch to the
-> wheel whenever you need to build or smoke-test the actual image.
+`docker build` fails with this source, for the reason above. Switch to the
+wheel before you build an image.
 
 ## In a uv workspace
 
-A [workspace](shared-code-uv-workspace.md) vendors the SDK **once** at the root:
-a single `vendor/…whl` and one `[tool.uv.sources]` entry in the root
-`pyproject.toml`, shared by every member. Refresh is the same — rebuild the wheel
-into the root `vendor/`, then `uv lock --refresh-package onedata-lambda-sdk`
-at the root.
-
-## Switch back to the released SDK
-
-Vendoring is temporary scaffolding — drop it once you no longer need the local
-build (your fix has shipped, or you are done testing):
-
-1. Delete the `[tool.uv.sources]` entry for `onedata-lambda-sdk`.
-2. Delete the `vendor/` directory and the wheel.
-3. Run `uv lock` — the existing `onedata-lambda-sdk>=1.0` constraint now
-   resolves from PyPI, unchanged.
-
-Nothing else moves: `dependencies` already named the package and version.
+A [workspace](shared-code-uv-workspace.md) vendors the wheel once: `vendor/`
+and the `[tool.uv.sources]` entry are in the root, for every member. The
+refresh is the same, run in the root.
 
 ## Troubleshooting
 
-- **`uv sync` fails with a hash mismatch after a refresh** — you reran `uv lock`
-  without `--refresh-package onedata-lambda-sdk`. Rerun it with that flag, then
-  `uv sync` again.
-- **`docker build` cannot find the SDK** — you left an editable
-  `{ path = "../onedata-lambda-sdk" }` source in place. Switch back to the
-  vendored wheel and relock before building.
-- **The lambda installs a stale SDK in the image** — the `vendor/` wheel was not
-  rebuilt. Run the refresh in step 2 so the new wheel is in the build context.
+| Symptom | Fix |
+|---|---|
+| `uv sync` fails with a hash mismatch after a refresh | lock with `--refresh-package onedata-lambda-sdk`, as in step 2, and sync again |
+| `docker build` can't find the SDK | an editable source is still in place: switch to the vendored wheel and lock again |
+| uv can't find the wheel under `vendor/` | the SDK's version changed and the wheel's name with it: point `[tool.uv.sources]` at the new file and lock again |
+| the image runs the SDK without your change | the vendored wheel is the old one: refresh it, as in step 2, and rebuild the image |

@@ -5,310 +5,283 @@ source_modules:
   - onedata-lambda-sdk/onedata_lambda_sdk/perjob.py
   - onedata-lambda-sdk/onedata_lambda_sdk/runtime.py
   - onedata-lambda-sdk/onedata_lambda_sdk/types.py
-  - onedata-lambda-sdk/onedata_lambda_sdk/__init__.py
 source_commits:
-  onedata-lambda-sdk: cf25bcd
+  onedata-lambda-sdk: 49b1b0a
 ---
 
 # Writing a handler
 
-A lambda's handler is
-[one Python function](https://github.com/onedata/automation-examples/blob/develop/lambdas/demo/src/demo/handler.py).
-You write the logic for processing
-a job; the SDK turns the raw request into typed jobs, runs your function, and
-shapes the response. This guide covers the function itself — its signature, how
-to type its input and output, the services it is handed, and how failures are
-reported.
+A handler is the one function of a lambda: it takes jobs and returns their
+results. It leaves you five decisions: its shape, the types of its data, how a
+job fails, when to send a heartbeat, and how many jobs run at once.
 
 ## When to use this
 
-Read this guide when you are:
-
-- Writing the `handle` function for a new lambda.
-- Deciding between per-job and batch processing.
-- Working out how a failing job should be reported.
-- Adding parallelism or one-time validation to a handler.
-
-> [!NOTE]
-> **Prerequisites.** You should understand what a lambda is and how a batch
-> flows through the runtime — see the [SDK overview](../_overview.md). For
-> turning a handler into a buildable, shippable image, see
-> [Single-lambda repo](single-lambda-repo.md). This guide assumes basic Python
-> typing (`TypedDict`, generics).
-
-## The handler contract
-
-A lambda exposes exactly one handler, registered as the `onedata.lambda` entry
-point in its `pyproject.toml` (the [Single-lambda repo](single-lambda-repo.md)
-guide covers that wiring). At runtime the base image loads that function and the
-SDK's `run()` drives it — you never call `run()` yourself.
-
-The handler signs against two SDK types: `Job`, a single unit of work, and
-`JobContext`, the state shared across the whole batch.
-
-> [!TIP]
-> **Source:** `onedata-lambda-sdk/onedata_lambda_sdk/job.py#Job` and
-> `onedata-lambda-sdk/onedata_lambda_sdk/job.py#JobContext`
-
-`Job[A]` carries two fields: `args` (this job's typed input) and `trace_id`
-(its identifier across logs, assigned by the framework).
-`JobContext[C]` carries the typed task `config`, read-only identity fields
-(`space_id`, `user_id`, `access_token`, `oneprovider_domain`, …), and the
-runtime services. Per-job state lives on the `Job`; the context is common to
-every job in the batch, including when they run in parallel.
+You have a lambda that builds and runs, from
+[Single-lambda repo](single-lambda-repo.md), and now write what its handler
+does. The snippets below show parts of a handler: names such as `process`
+stand for your own code. To try one, give the `run_local.py` of that guide's
+[step 5](single-lambda-repo.md#5-run-the-handler-without-docker) a request
+that fits it, such as
+`build_request([{"file": {"fileId": "f1"}}], config={"algorithm": "md5"})`.
 
 ## Choose a shape: per-job or batch
 
-The SDK accepts the handler in either of two shapes.
-
-**Per-job** — you process one job and return its result; the SDK owns the loop.
-This is the common case.
+<sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/perjob.py#per_job`</sub>
 
 ```python
 from onedata_lambda_sdk import Job, JobContext, per_job
 
-@per_job(max_workers=10)
+# Per-job: you handle one job and return its result.
+@per_job
 def handle(job: Job[JobArgs], ctx: JobContext[TaskConfig]) -> JobResult:
     ...
-```
 
-**Batch** — you receive the whole list of jobs and return a list of results the
-same length. Reach for this only when the work is inherently batch-level (a
-single setup shared across jobs, one bulk call covering all of them).
-
-```python
-from onedata_lambda_sdk import Job, JobContext
-
+# Batch: you get every job of the batch and return one entry per job.
 def handle(jobs: list[Job[JobArgs]], ctx: JobContext[TaskConfig]) -> list[JobResult]:
     ...
 ```
 
-`@per_job` adapts your per-job function into the batch shape the runtime calls,
-so both styles reach `run()` the same way — the entry point always points at the
-final (decorated, in the per-job case) function.
+| | `@per_job` | Batch |
+|---|---|---|
+| The loop over the jobs | the SDK's | yours |
+| The order of the results | kept by the SDK | yours to keep: one entry per job, in the jobs' order |
+| A job that raises | fails alone | fails the batch, unless you catch it; see [Failures](#failures) |
+| Heartbeats | one asked for after each job | yours to call; see [Keep a long job alive](#keep-a-long-job-alive) |
+| Jobs at once | `max_workers`; see [Run jobs in parallel](#run-jobs-in-parallel) | yours to build |
+| A check of the whole batch | `precondition`; see [Validate once with a precondition](#validate-once-with-a-precondition) | the first lines of the handler |
 
-```mermaid
-flowchart TB
-    Run["🧰 run() calls handler(jobs, ctx)"] --> Shape{handler style}
+`JobArgs`, `TaskConfig` and `JobResult` are your own types, from the next
+section.
 
-    Shape -->|"@per_job"| PJ
-    subgraph PJ["per-job · SDK owns the loop"]
-        direction TB
-        Loop[🔄 for each job] --> Call["✍️ your handle(job, ctx)"]
-        Call --> Catch{raised?}
-        Catch -->|"no"| Collect[collect result, in order]
-        Catch -->|"yes"| Wrap[❌ AtmException · this job only]
-        Wrap --> Collect
-        Collect --> Loop
-    end
+Write the per-job shape. Reach for the batch shape only when the work is
+batch-level by nature: one setup shared by the jobs, or one bulk call that
+covers them all.
 
-    Shape -->|"batch"| Batch["✍️ your handle(jobs, ctx)<br/>you loop and return the list"]
+The entry point in `pyproject.toml` names the function as you defined it, with
+`@per_job` on it or without.
 
-    PJ --> Resp["📦 resultsBatch"]
-    Batch --> Resp
+## Type the arguments, the configuration, and the results
 
-    classDef ours fill:#4ECDC4,stroke:#0B7285,color:#000
-    classDef yours fill:#FFE4B5,stroke:#E8890C,color:#000
-    classDef error fill:#E63946,stroke:#9D0208,color:#fff
-    class Run,Loop,Collect,Resp ours
-    class Call,Batch yours
-    class Wrap error
-```
+<sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/job.py#JobContext`</sub>
 
-*With `@per_job` the loop and the per-job `AtmException` wrapping are SDK code
-(teal); you write only the per-item function (amber). Batch style hands you the
-whole list and the loop is yours.*
-
-What `@per_job` gives you that batch style does not:
-
-- **The loop and result assembly** — results come back in input order, even
-  under parallelism.
-- **Per-job failure isolation** — see [Failures](#failures).
-- **A heartbeat per completed job** — progress is signaled for you.
-
-> [!TIP]
-> **Source:** `onedata-lambda-sdk/onedata_lambda_sdk/perjob.py#per_job`
-
-## Type your arguments, config, and results
-
-The generics on `Job[A]` and `JobContext[C]` are yours to fill. Declare the
-shapes with `TypedDict` so your editor and `mypy` check the handler against the
-lambda's [declared interface](#match-the-interface-to-the-lambda-schema):
+`Job[A]` and `JobContext[C]` take your own types. Declare them as `TypedDict`s
+next to the handler, so that the editor and `mypy` check the handler against
+them:
 
 ```python
 from typing import TypedDict
-from onedata_lambda_sdk import AtmFile
 
-class JobArgs(TypedDict):       # fields correspond to argumentSpecs entries
+from onedata_lambda_sdk import AtmFile, AtmObject
+
+class JobArgs(TypedDict):       # one field per entry of argumentSpecs
     file: AtmFile
 
-class TaskConfig(TypedDict):    # the lambda's configParameterSpecs
+class TaskConfig(TypedDict):    # one field per entry of configParameterSpecs
     algorithm: str
 
-class JobResult(TypedDict):     # fields correspond to returned resultSpecs entries
-    result: dict
+class JobResult(TypedDict):     # one field per result relayed as returnValue
+    result: AtmObject
 ```
 
-> [!TIP]
-> **Source:** `onedata-lambda-sdk/onedata_lambda_sdk/types.py#AtmFile` —
-> and the other wire types exported from the package root.
+Each field stands for a named entry of the lambda's schema. The types above
+are the checksum lambda's, and
+[its schema](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/calculate-checksum-mounted.json)
+holds the entries:
 
-### Match the interface to the lambda schema
-
-Keep these types next to the handler as a record of its interface. They need to
-match the named entries in the lambda schema definition.
-For the types above:
-
-| Python field | Schema entry | How the handler uses it |
-|--------------|--------------|-------------------------|
+| Python field | Schema entry | In the handler |
+|---|---|---|
+| `JobArgs.file` | `argumentSpecs`: name `file`, data type `file`, with `fileId` among the requested attributes | `job.args["file"]["fileId"]` |
 | `TaskConfig.algorithm` | `configParameterSpecs`: name `algorithm`, data type `string` | `ctx.config["algorithm"]` |
-| `JobArgs.file` | `argumentSpecs`: name `file`, data type `file`, requested attribute `fileId` | `job.args["file"]["fileId"]` |
-| `JobResult.result` | `resultSpecs`: name `result`, data type `object`, relay method `returnValue` | `return {"result": {...}}` |
+| `JobResult.result` | `resultSpecs`: name `result`, data type `object`, relayed as `returnValue` | `return {"result": {...}}` |
 
-Each field corresponds to a named schema entry; the Python class names are only
-for your code. The SDK's `Atm*` types (`AtmFile`, `AtmException`, and the rest)
-describe the JSON values passed between the lambda and Oneprovider.
-A `TypedDict` or `Literal` annotation does not create schema
-entries, supply defaults, or validate values at runtime. Declare required values,
-defaults, and allowed values in the schema, and use a
-[precondition](#validate-once-with-a-precondition) for handler-side checks that
-apply to the whole batch.
+The class names are yours; the field names are the schema's. The data type
+that the schema gives an entry decides the Python type of its value:
 
-The SDK does not check that the Python types and schema agree.
+| Schema data type | Python type |
+|---|---|
+| `string` | `str` |
+| `number` | `int` or `float` |
+| `boolean` | `bool` |
+| `object` | `AtmObject`, a `dict[str, Any]` |
+| `array` | `list` of the item's type |
+| `file` | `AtmFile` |
+| `dataset` | `AtmDataset` |
+| `group` | `AtmGroup` |
+| `range` | `AtmRange` |
+| `timeSeriesMeasurement` | `AtmTimeSeriesMeasurement` |
 
-## Reach for context services
+The `Atm*` types are `TypedDict`s of the SDK; their fields are in
+[`types.py`](https://github.com/onedata/onedata-lambda-sdk/blob/develop/onedata_lambda_sdk/types.py).
 
-A handler rarely needs more than its `args` and `config`, but when it does, the
-`JobContext` vends the runtime services rather than expecting you to import or
-construct them:
+An argument that the schema marks optional and gives no default, and that the
+task leaves without a value, is missing from `job.args`: declare its field
+`NotRequired`, and read it with `job.args.get(...)`.
 
-- `ctx.heartbeat()` — signal progress on a long-running job (throttled by the
-  runtime, so calling it often is safe).
-- `ctx.logger(name)` — open an audit-log stream filtered to the batch's log
-  level.
-- `ctx.result_streamer(name)` — open a stream for incremental results or
-  time-series measurements.
-
-The two stream services are covered in
-[Streaming logs and stats](streaming-logs-and-stats.md); reading Onedata files
-is covered in [File access](file-access.md). The point here: ask the context for
-a service instead of reimplementing it.
+A `TypedDict` or `Literal` annotation doesn't create schema entries, supply
+defaults, or validate values at runtime. Required values, defaults, and
+allowed values are declared in the schema, and nothing compares the schema
+with these types: the [overview](../_overview.md#what-you-write) says what a
+mismatch looks like.
 
 ## Failures
 
-How a job fails determines how it is reported, and that is a deliberate part of
-the contract.
+<sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/perjob.py#_run_one`</sub>
+<sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/runtime.py#run`</sub>
 
-- **Expected failure** — raise `JobException` with a human-readable message
-  (bad config, a failed REST call, a missing prerequisite). The SDK reports just
-  the message, no traceback.
-- **Unexpected failure** — any other exception is treated as a bug and reported
-  with a full traceback, so you can debug it.
-
-> [!TIP]
-> **Source:** `onedata-lambda-sdk/onedata_lambda_sdk/job.py#JobException`
-> and `onedata-lambda-sdk/onedata_lambda_sdk/perjob.py#_run_one`
-
-With `@per_job`, a raised exception fails **only that job** — the SDK turns it
-into an `AtmException` entry at that job's position and the rest of the batch
-still returns its results:
+A handler fails a job by raising. Raise `JobException` for a failure you
+expect, such as a file of the wrong kind or a call that was refused: it's
+reported as its message. Any other exception counts as a bug and is reported
+with its traceback.
 
 ```python
-@per_job(max_workers=10)
+import os
+
+from onedata_lambda_sdk import JobException, mounted_file_path
+
+@per_job
 def handle(job: Job[JobArgs], ctx: JobContext[TaskConfig]) -> JobResult:
-    file_id = job.args["file"]["fileId"]
-    if not is_supported(ctx.config["algorithm"]):
-        raise JobException(f"Unsupported algorithm {ctx.config['algorithm']!r}")
-    return {"result": process(file_id)}
+    path = mounted_file_path(job.args["file"]["fileId"])
+    if not os.path.isfile(path):
+        raise JobException(f"Not a regular file: {job.args['file']['fileId']}")
+    return {"result": checksum(path, ctx.config["algorithm"])}
 ```
 
-In **batch** style there is no automatic isolation: you decide what each list
-entry is. A successful entry is a result dict, `None` means "no result for this
-job" (or a result delivered through a stream), and a per-job error is an
-`AtmException` you place yourself. Your returned list **must** be the same length
-as `jobs` — a mismatch is reported as a top-level batch failure.
+What Oneprovider gets depends on where it went wrong:
+
+| What goes wrong | Shape | Oneprovider gets | Traceback |
+|---|---|---|:---:|
+| a job raises `JobException` | `@per_job` | an exception for that job, results for the rest | — |
+| a job raises anything else | `@per_job` | an exception for that job, results for the rest | ✓ |
+| the [`precondition`](#validate-once-with-a-precondition) raises `JobException` | `@per_job` | one exception for the whole batch | — |
+| the `precondition` raises anything else | `@per_job` | one exception for the whole batch | ✓ |
+| the handler raises `JobException` | batch | one exception for the whole batch | — |
+| the handler raises anything else | batch | one exception for the whole batch | ✓ |
+| an item streamed to a [buffered stream](streaming-logs-and-stats.md#buffered-or-unbuffered) can't be written | either | one exception for the whole batch | ✓ |
+| the request can't be parsed | either | one exception for the whole batch | ✓ |
+| the Oneclient mount doesn't appear, or the first heartbeat isn't delivered | either | one exception for the whole batch, with a fixed message | — |
+| the handler returns a list of another length than `jobs` | batch | the list, which Oneprovider rejects: the whole batch fails | — |
+
+> [!WARNING]
+> **A handler has to be safe to run twice on the same input.** Oneprovider
+> keeps the results of the jobs that succeeded, and still sets the whole
+> batch of a failed job aside. When the lane run is retried, automatically
+> while the lane's retries last or by hand, every job of that batch runs
+> again.
+
+In the batch shape you place the failure of a job yourself, as an
+`AtmException` at the job's position:
 
 ```python
 from onedata_lambda_sdk import AtmException, Job, JobContext
 
-def handle(jobs: list[Job[JobArgs]], ctx: JobContext[TaskConfig]) -> list[JobResult | AtmException | None]:
+def handle(
+    jobs: list[Job[JobArgs]], ctx: JobContext[TaskConfig]
+) -> list[JobResult | AtmException | None]:
     results: list[JobResult | AtmException | None] = []
     for job in jobs:
         try:
             results.append({"result": process(job.args["file"]["fileId"])})
-        except Exception as ex:
-            results.append(AtmException(exception=str(ex)))   # fail just this entry
+        except OSError as ex:
+            results.append(AtmException(exception=str(ex)))
     return results
 ```
 
-`AtmException(exception=...)` is the same wire shape `@per_job` produces
-automatically; in batch style you construct it yourself for the entries that fail.
+An entry of the list is a result dict, an `AtmException`, or `None` for a job
+without results to return. `None` fits a lambda whose every result is streamed.
+A `@per_job` handler returns `None` in the same case.
 
+Oneprovider records a failed job in the task's audit log, as an entry of
+severity `error` under the job's `trace_id`.
 
-> [!IMPORTANT]
-> A failure the SDK cannot attribute to one job — a malformed request, a
-> handler that raises outside the per-job loop — becomes a single top-level
-> `{"exception": ...}` for the whole batch. Per-job `AtmException` entries and a
-> top-level exception are different outcomes; the [overview](../_overview.md#what-the-framework-guarantees)
-> summarizes which is which.
+## Validate once with a precondition
+
+<sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/perjob.py#per_job`</sub>
+
+A check that concerns the whole batch, such as a configuration value, goes
+into a `precondition`. It runs once, before any job:
+
+```python
+def check_config(ctx: JobContext[TaskConfig]) -> None:
+    if ctx.config["algorithm"] not in SUPPORTED:
+        raise JobException(f"Unsupported algorithm {ctx.config['algorithm']!r}")
+
+@per_job(precondition=check_config)
+def handle(job: Job[JobArgs], ctx: JobContext[TaskConfig]) -> JobResult:
+    ...
+```
+
+A `JobException` raised there fails the batch with one message, where the same
+check in the handler would repeat the failure in every job.
+
+## Keep a long job alive
+
+<sub>source:
+`onedata-lambda-sdk/onedata_lambda_sdk/runtime.py#_make_heartbeat_sender`</sub>
+
+Oneprovider marks a batch as failed when no heartbeat arrives within
+`ctx.timeout_seconds`, 30 minutes unless the administrator of Oneprovider
+changed it. The SDK sends the first heartbeat, and asks for one after each job
+of a `@per_job` handler and when items are written to a stream. That leaves two
+cases where you call `ctx.heartbeat()` yourself: a batch handler, and a job that
+can work that long without streaming.
+
+```python
+def handle(jobs: list[Job[JobArgs]], ctx: JobContext[TaskConfig]) -> list[JobResult]:
+    results: list[JobResult] = []
+    for job in jobs:
+        results.append({"result": process(job.args["file"]["fileId"])})
+        ctx.heartbeat()
+    return results
+```
+
+Calling it often costs nothing: within a tenth of the timeout after a
+delivered heartbeat, a call sends nothing.
 
 ## Run jobs in parallel
 
-`@per_job` is **sequential by default** (`max_workers=1`). Pass `max_workers > 1`
-to run jobs on a thread pool — the context services are thread-safe, and results
-are still assembled in input order:
+<sub>source:
+`onedata-lambda-sdk/onedata_lambda_sdk/perjob.py#DEFAULT_MAX_WORKERS`</sub>
+
+`@per_job` runs the jobs one after another. With `max_workers` above 1 it runs
+them on a thread pool; the context's services can be called from every thread,
+and the results keep the order of the jobs.
 
 ```python
 from onedata_lambda_sdk import DEFAULT_MAX_WORKERS, per_job
 
 @per_job(max_workers=DEFAULT_MAX_WORKERS)
-def handle(job, ctx):
+def handle(job: Job[JobArgs], ctx: JobContext[TaskConfig]) -> JobResult:
     ...
 ```
 
-Use `DEFAULT_MAX_WORKERS` for the SDK's standard degree of parallelism rather
-than picking a number. It is a deliberate fixed value, **not** derived from
-`os.cpu_count()`: that reports the host's cores and ignores the pod's cgroup CPU
-limit, and peak memory grows with the worker count (each job may hold a read
-buffer). Lambdas with a different profile pass their own `max_workers`.
+`DEFAULT_MAX_WORKERS` is 10: a suggested value that you pass yourself, not what
+`@per_job` uses when you pass nothing. It's a fixed value and not derived from
+`os.cpu_count()`, which reports the host's cores and ignores the CPU limit of
+the lambda's pod. Peak memory also grows with the worker count, because each job
+may hold a read buffer. Pass your own number when the lambda's work calls for
+another, such as one that is light on memory and waits on the network.
 
 > [!WARNING]
-> Leave a handler with ordering-sensitive side effects (creating a directory
-> tree, appending to a shared resource) at the default sequential setting —
-> parallelizing it can race. Parallelism is for independent per-file work.
-
-> [!TIP]
-> **Source:** `onedata-lambda-sdk/onedata_lambda_sdk/perjob.py#DEFAULT_MAX_WORKERS`
-
-## Validate once with a precondition
-
-When a check applies to the whole batch — a config value, a one-time setup —
-put it in a `precondition` instead of repeating it in every job:
-
-```python
-def _check_config(ctx: JobContext[TaskConfig]) -> None:
-    assert_supported(ctx.config["algorithm"])  # raises JobException if not
-
-@per_job(max_workers=DEFAULT_MAX_WORKERS, precondition=_check_config)
-def handle(job, ctx):
-    ...
-```
-
-The precondition runs **once before any job is dispatched**. Raising
-`JobException` there fails the whole batch with one clean top-level exception —
-the right outcome for a task-level error, rather than the same per-job failure
-repeated across every result.
+> **Parallel jobs race on what they share.** A handler whose side effects
+> depend on order, such as creating a directory tree or appending to one file,
+> stays sequential.
 
 ## What you get
 
-A single function that the SDK can run: typed against the lambda's contract,
-returning results in the shape the provider expects, failing cleanly per job or
-per batch, and parallel when it helps. With the handler written, turn it into an
-image with [Single-lambda repo](single-lambda-repo.md), and verify it without
-Docker using [Testing a lambda](testing-a-lambda.md).
+A handler that states its interface in types, fails one job without failing
+the rest, stays alive through long work, and runs jobs in parallel where they
+are independent.
 
-For full working examples, see
-[calculate-checksum-mounted](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/src/calculate_checksum_mounted/handler.py)
-for a per-job handler and
-[echo](https://github.com/onedata/automation-examples/blob/develop/lambdas/echo/src/echo/handler.py)
-for a batch handler.
+Two whole handlers to read: the per-job
+[checksum lambda](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/src/calculate_checksum_mounted/handler.py),
+with a precondition and parallel jobs, and the batch-shaped
+[echo lambda](https://github.com/onedata/automation-examples/blob/develop/lambdas/echo/src/echo/handler.py).
+
+## Next steps
+
+- [Testing a lambda](testing-a-lambda.md): tests for the handler, and for the
+  failures above.
+- [Streaming logs and stats](streaming-logs-and-stats.md): the logger and the
+  result streams of the context.
+- [File access](file-access.md): reading the files that the jobs name.

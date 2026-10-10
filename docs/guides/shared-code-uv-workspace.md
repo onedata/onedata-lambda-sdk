@@ -7,216 +7,184 @@ source_modules:
   - lambda-base/templates/Dockerfile
   - lambda-base/build-lambda
 source_commits:
-  automation-examples: 1a21949
-  lambda-base: 428785a
+  automation-examples: 5db97ec
+  lambda-base: 1585b2d
 ---
 
 # Shared code in a uv workspace
 
-When you maintain several lambdas that share logic — a checksum routine, a BagIt
-parser, common helpers — copying that code into each lambda rots fast, and
-publishing it to PyPI is overkill for repo-internal code. A
-[uv workspace](https://docs.astral.sh/uv/concepts/projects/workspaces/) solves
-this: many lambdas and shared packages in one repository, one lockfile, one
-Dockerfile, each lambda building into its own image with only the code it needs.
+Several lambdas in one repository, sharing code as packages of that
+repository: one lock file, one Dockerfile, and an image per lambda that holds
+only what the lambda needs. The repository is a
+[uv workspace](https://docs.astral.sh/uv/concepts/projects/workspaces/).
 
 ## When to use this
 
-- You have **two or more lambdas** in one repository.
-- They share non-trivial logic you would otherwise copy-paste.
-- You want one dependency resolution (one `uv.lock`) across all of them.
+- A repository holds two lambdas or more.
+- They share logic that you would otherwise copy, such as a checksum routine
+  or a parser.
 
-> [!NOTE]
-> **When to skip this.** For a single lambda, a workspace is needless overhead —
-> use [Single-lambda repo](single-lambda-repo.md). You can also start single and
-> introduce a workspace later; the per-lambda layout is unchanged.
+For one lambda, stay with [Single-lambda repo](single-lambda-repo.md): a
+lambda moves into a workspace later without a change to its package.
 
-> [!NOTE]
-> **Prerequisites.** You should be comfortable building one lambda
-> ([Single-lambda repo](single-lambda-repo.md)) and writing a handler
-> ([Writing a handler](writing-a-handler.md)). Tools: Python 3.12+, `uv`,
-> Docker ≥ 23.
+## Prerequisites
 
-## The layout
+A repository with one lambda, as [Single-lambda repo](single-lambda-repo.md)
+leaves it: `pyproject.toml`, `uv.lock`, `Dockerfile` and `src/` in its root,
+and `tests/` if you wrote tests as in
+[Testing a lambda](testing-a-lambda.md).
 
-A workspace is a flat repository with two member directories and shared config
-at the root, as in
-[automation-examples](https://github.com/onedata/automation-examples/tree/develop):
+## 1. Move the lambda under `lambdas/`
 
-```
-automation-examples/
-├── pyproject.toml        # the virtual workspace root (no [project] of its own)
-├── uv.lock               # one lockfile for every member
-├── Dockerfile            # one canonical template, shared by all lambdas
-├── lambdas/              # deployable members — each is a single lambda
-│   ├── calculate-checksum-mounted/
-│   │   ├── pyproject.toml
-│   │   └── src/calculate_checksum_mounted/handler.py
-│   └── echo/
-└── packages/            # shared library members — not deployed on their own
-    └── checksum/
+```text
+my-lambdas/
+├── pyproject.toml        # the workspace's root, from step 2
+├── uv.lock               # one lock file for every member
+├── Dockerfile            # the template, as it was
+├── lambdas/              # one directory per lambda
+│   └── my-lambda/
+│       ├── pyproject.toml
+│       ├── src/my_lambda/handler.py
+│       └── tests/
+└── packages/             # shared libraries, from step 3
+    └── textstats/
         ├── pyproject.toml
-        └── src/checksum/
+        └── src/textstats/
 ```
 
-Each `lambdas/*` member is exactly the single-lambda package from the other
-guide — same `src/` layout, same `onedata.lambda` entry point. `packages/*`
-members are ordinary libraries with no entry point. The root `pyproject.toml`
-and `uv.lock` **must** stay at the top: the Dockerfile uses the repo root as its
-build context, so the lock has to live there.
+Move the lambda's `pyproject.toml`, `src/` and `tests/` into
+`lambdas/my-lambda/`. The `Dockerfile`, the `.dockerignore` and `uv.lock` stay
+in the root: the image is built from there, and the lock file becomes the
+workspace's and keeps the versions it pins.
 
-> [!TIP]
-> **Source:** the canonical workspace is `automation-examples` — root
-> [automation-examples/pyproject.toml](https://github.com/onedata/automation-examples/blob/develop/pyproject.toml),
-> a shared package
-> [automation-examples/packages/checksum/pyproject.toml](https://github.com/onedata/automation-examples/blob/develop/packages/checksum/pyproject.toml),
-> and a consuming lambda
-> [automation-examples/lambdas/calculate-checksum-mounted/pyproject.toml](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/pyproject.toml).
+The
+[examples repository](https://github.com/onedata/automation-examples/tree/develop)
+has this layout.
 
-## Step 1 — Set up the workspace root
+## 2. Add the workspace's root
 
-The root `pyproject.toml` is a **virtual root**: it has no `[project]` section of
-its own — it only ties the members together and holds shared dev config, as in
-the [examples workspace configuration](https://github.com/onedata/automation-examples/blob/develop/pyproject.toml).
+A new `pyproject.toml` in the root names the members. It has no `[project]`
+table: the root isn't a package.
 
 ```toml
 [tool.uv.workspace]
 members = ["packages/*", "lambdas/*"]
 
-[tool.uv.sources]
-checksum = { workspace = true }   # resolve the shared package from the workspace
-
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.15", "mypy>=2.1"]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+addopts = "--import-mode=importlib"
 ```
 
-The `members` globs enumerate the workspace; `[tool.uv.sources]` with
-`workspace = true` tells `uv` to resolve a shared package from within the repo
-rather than from PyPI. Dev tooling (ruff, mypy, pytest) is declared once at the
-root and applies to every member.
+The development tools are declared here once, for every member, so the
+`pytest` that the lambda declared for itself can go. The pytest setting lets
+the lambdas' test files share names such as `test_handler.py`, which the
+default import mode can't tell apart. Pytest run from the root reads this
+table alone, so a setting that the lambda kept in its own `pyproject.toml`
+moves here.
 
-> [!IMPORTANT]
-> The workspace produces **one** `uv.lock` — a single resolved version per
-> dependency across all members. If two lambdas pin incompatible versions of the
-> same dependency, the resolve fails. That is deliberate: it keeps every image
-> in the repo on a consistent dependency set.
+## 3. Add a shared package
 
-## Step 2 — Add a shared package
+<sub>source: `automation-examples/packages/checksum/pyproject.toml`</sub>
 
-A shared package is a normal library member, such as
-[checksum](https://github.com/onedata/automation-examples/tree/develop/packages/checksum).
-The only Onedata-specific concern
-is shipping `py.typed` so consumers can type-check against it:
+A shared package is an ordinary library without an entry point. In
+`packages/textstats/pyproject.toml`:
 
 ```toml
-# packages/checksum/pyproject.toml
 [project]
-name = "checksum"
-version = "1.0.0"
+name = "textstats"
+version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["onedata-lambda-sdk>=1.0"]
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
-
-[tool.hatch.build.targets.wheel]
-packages = ["src/checksum"]
 ```
 
-> [!WARNING]
-> Add an empty `src/checksum/py.typed` file. Without it, `mypy` treats the
-> package as untyped and every consuming lambda fails type-checking with
-> `import-untyped`.
+Put its code in `packages/textstats/src/textstats/__init__.py`, and add an
+empty `py.typed` next to it. Without that file, `mypy` run on a lambda alone
+takes the package for untyped and reports `import-untyped`.
 
-## Step 3 — Consume it from a lambda
-
-A lambda depends on a shared package by name, just like any dependency — the
-root `[tool.uv.sources]` entry resolves it from the workspace:
+Then tell uv, in the root `pyproject.toml`, that the package comes from the
+workspace and not from PyPI:
 
 ```toml
-# lambdas/calculate-checksum-mounted/pyproject.toml
-[project]
-name = "calculate-checksum-mounted"
-version = "4.0.0"
-requires-python = ">=3.12"
-dependencies = [
-    "onedata-lambda-sdk>=1.0",
-    "xattr>=1.1",
-    "checksum",                 # the shared workspace package
-]
-
-[project.entry-points."onedata.lambda"]
-handler = "calculate_checksum_mounted.handler:handle"
+[tool.uv.sources]
+textstats = { workspace = true }
 ```
 
-The [mounted checksum handler](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/src/calculate_checksum_mounted/handler.py)
-then imports from `checksum` like any installed library; its
-[package configuration](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/pyproject.toml)
-declares that dependency.
+## 4. Use the package from a lambda
 
-## Step 4 — Build one member
+The lambda names the package among its dependencies, in
+`lambdas/my-lambda/pyproject.toml`:
 
-The Dockerfile is the same canonical template as for a single lambda; the
-difference is the `LAMBDA_PACKAGE` build arg, which selects the member to build:
+```toml
+dependencies = ["onedata-lambda-sdk>=1.0", "textstats"]
+```
+
+Its handler then imports from `textstats` as from any installed library.
+
+A second lambda is a new directory under `lambdas/`, with the `pyproject.toml`
+and the `src/` of steps 1 to 3 of [Single-lambda repo](single-lambda-repo.md), and without a lock file
+or a Dockerfile of its own.
+
+## 5. Lock and install the workspace
 
 ```bash
-docker build --build-arg LAMBDA_PACKAGE=calculate-checksum-mounted \
-  -t calculate-checksum-mounted:dev .
+uv lock
+uv sync --all-packages
+uv run pytest
 ```
 
-`build-lambda` resolves that member in the workspace and installs **only its
-dependency subtree** — its own deps plus the shared packages it pulls in, each
-installed non-editable. A lambda that does not depend on `checksum` never gets
-it. (Leaving `LAMBDA_PACKAGE` empty is the single-lambda case from the other
-guide.)
+`uv lock` brings the `uv.lock` in the root up to date with the workspace: one
+lock file for every member, where the image build looks for it.
+`uv sync --all-packages` installs every member into one `.venv/`, editable, so a
+change to a shared package reaches the lambdas that use it at once.
+`uv run pytest` runs the tests of every member.
 
-> [!TIP]
-> **Source:** `lambda-base/templates/Dockerfile#LAMBDA_PACKAGE` and the
-> `lambda-base/build-lambda` script that resolves the member.
+> [!NOTE]
+> **One lock file means one version of each dependency for all members.** Two
+> lambdas that require versions of a package that exclude each other don't
+> lock.
 
-## Step 5 — Work across members during development
+## 6. Build one lambda
 
-For development you want every member in one environment, editable, so a change
-in a shared package is visible to its consumers immediately:
+<sub>source: `lambda-base/build-lambda#uv_sync`</sub>
+
+The Dockerfile is the one of a single-lambda repo. The build argument
+`LAMBDA_PACKAGE` names the member to build, by the `name` of its project:
 
 ```bash
-uv sync --all-packages    # one .venv with every member installed editable
-uv run pytest             # tests across all lambdas and packages
+docker build --pull --build-arg LAMBDA_PACKAGE=my-lambda -t my-lambda:dev .
 ```
 
-This is the inverse of the build: the image gets one scoped, non-editable
-subtree; your dev `.venv` gets everything, editable. Both resolve from the same
-`uv.lock`, so what you test is what you ship.
+The image gets that lambda, its dependencies, and the shared packages it
+names, and nothing of the other members. A lambda that doesn't depend on
+`textstats` doesn't carry it.
 
-## What to share, and what to keep local
+Without the argument the build fails, with a message about a missing entry
+point: it takes the root for the lambda, and the root has none.
 
-The hardest decision in a workspace is *what* goes into a shared package:
+The request in [step 7 of Single-lambda repo](single-lambda-repo.md#7-build-the-image) shows that the image answers.
 
-- **Share genuinely-reusable logic** — algorithms, parsers, transports with no
-  per-lambda meaning. `checksum` shares the hashing routine and the supported-
-  algorithm set, nothing more.
-- **Keep the contract in each lambda** — the `TypedDict`s for a lambda's
-  arguments, config, and results are its *interface* to the workflow author who
-  wires it up in the GUI. Even when two lambdas have near-identical result
-  shapes, keep those types in each handler where they are visible. Hoisting them
-  into a shared package hides the contract and over-couples unrelated lambdas.
+## What to share, and what to keep in the lambda
 
-> [!TIP]
-> A good shared package has no `onedata.lambda` entry point and no
-> argument/result `TypedDict`s — only the logic. If you find yourself sharing
-> contract types, that is a signal the extraction has gone too far.
+- **Share logic that means the same to every lambda.** An algorithm, a
+  parser, a transport: the `checksum` package of the examples holds the
+  hashing routine, the set of supported algorithms, and the check of the
+  configured one.
+- **Keep the contract in each lambda.** The `TypedDict`s of a lambda's
+  arguments, configuration, and results mirror its schema. They stay next to
+  the handler, also when two lambdas have nearly the same ones.
 
 ## What you get
 
-One repository where many lambdas coexist, share code without duplication or a
-PyPI release, and resolve against a single lockfile — while each still builds
-into a minimal, independent image carrying only what it needs.
+One repository where lambdas share code without copies and without a release
+to PyPI, lock against one set of versions, and each build into an image of
+their own.
 
 ## Next steps
 
-- **Test members in isolation and end-to-end** —
-  [Testing a lambda](testing-a-lambda.md).
-- **Develop against a locally-changed SDK** —
-  [Using a vendored SDK wheel](local-sdk-vendored-wheel.md).
-- **Per-lambda handler patterns** — [Writing a handler](writing-a-handler.md).
+- [Testing a lambda](testing-a-lambda.md): tests for each member.
+- [Writing a handler](writing-a-handler.md): the handler's contract.

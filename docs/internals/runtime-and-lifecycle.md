@@ -5,208 +5,382 @@ source_modules:
   - onedata-lambda-sdk/onedata_lambda_sdk/streaming.py
   - onedata-lambda-sdk/onedata_lambda_sdk/_wire.py
   - onedata-lambda-sdk/onedata_lambda_sdk/perjob.py
+  - lambda-base/index.py
+  - lambda-base/slim/Dockerfile
 source_commits:
-  onedata-lambda-sdk: cf25bcd
+  onedata-lambda-sdk: 49b1b0a
+  lambda-base: 7b36529
 ---
 
 # Runtime and lifecycle
 
-`run(handler, raw)` is the SDK's single entry point — the function the base
-image's `index.py` calls once per request. It owns everything between the raw
-OpenFaaS request and the handler: parsing, output capture, heartbeats, the
-mount-wait, dispatch, and envelope assembly. The key design move in
-[v3](../_overview.md#lambda-generations-v2-and-v3) is that this logic lives in
-the SDK rather than the base image, so it versions with the wire contract and
-can be driven in-process by tests (see
-[Testing a lambda](../guides/testing-a-lambda.md)).
+`run(handler, raw)` is the SDK's entry point: the bootstrap of the base image
+calls it once for every request, in a process of its own. It owns everything
+between the raw request and the handler: the capture of output, the wait for
+the mount, parsing, heartbeats, dispatch, and the response. Because this logic
+is in the SDK and not in the base image, it changes with the SDK's version,
+and a test can run it in-process; see
+[Testing a lambda](../guides/testing-a-lambda.md).
+
+The diagram follows one request through `run()`, in the seven steps of the
+[overview's diagram](../_overview.md#how-a-job-batch-flows); the sections
+below name the steps by number. A failure in steps 2 to 4 leads straight to
+the exception, and one in step 5 or 6 drains the streams first: the flusher
+exists from step 5 on.
 
 ```mermaid
+---
+config:
+  flowchart:
+    rankSpacing: 30
+    nodeSpacing: 30
+    wrappingWidth: 400
+---
 flowchart TD
-    Start([run handler, raw]) --> Redirect[1 · enter _redirected_streams]
-    Redirect --> Mount[2 · await Oneclient mount]
-    Mount --> Parse[3 · parse raw JSON]
-    Parse --> HB[4 · throttled heartbeat sender]
-    HB --> First[5 · mandatory first heartbeat]
-    First --> Flusher[6 · start StreamFlusher]
-    Flusher --> Build[7 · build Jobs + JobContext]
-    Build --> Call["8 · call handler(jobs, ctx)"]
-    Call --> Assemble[9 · assemble resultsBatch]
-    Assemble --> Stop[10 · finally · flusher.stop drain — always runs]
-    Stop --> Restore[11 · restore fds]
-    Restore --> OK([✅ resultsBatch envelope])
+    %% Layout: the failures before the flusher exists (2 to 4) leave to the right,
+    %% the later ones to the left, through the drain. The order of the edges decides
+    %% the sides, so keep it. Each "~~~" edge gives a step a neighbour on its empty
+    %% side, which keeps the seven steps in one column. "S7 -...->" puts the
+    %% exception two ranks below the success, so that no failure edge crosses
+    %% "S7 --> Ok". wrappingWidth keeps a node's label on its lines in mermaid 11
+    %% and newer, which wrap at 200 px; 10.9 doesn't wrap.
+    S1["1 · redirect stdout and stderr<br/>undone on every path"]
+    S2["2 · wait for the Oneclient mount<br/>if the lambda mounts Oneclient"]
+    S3["📥 3 · parse the request"]
+    S4["💓 4 · send the first heartbeat"]
+    S5["5 · build the jobs and the context"]
+    S6["6 · call the handler<br/>the lambda's code"]
+    S7["📤 7 · assemble the response, drain the streams"]
+    Drain["drain the streams<br/>flusher.stop(), in a finally"]
+    Ok(["✅ response with resultsBatch"])
+    Exc(["❌ response with a top-level exception"])
 
-    Parse -.->|malformed| Exc
-    Mount -.->|_OneclientMountError| Exc
-    First -.->|_FirstHeartbeatError| Exc
-    Call -.->|"JobException / any Exception"| Exc
-    Exc([❌ top-level exception envelope])
+    S2 ~~~ Drain
+    S3 ~~~ Drain
+    S4 ~~~ Drain
+    S5 -.->|"a job without its trace ID"| Drain
+    S6 -.->|"the handler raises"| Drain
+    Drain -.-> Exc
+    S7 -...->|"an item couldn't be written"| Exc
+    S1 --> S2 --> S3 --> S4 --> S5 --> S6 --> S7 --> Ok
+    S7 ~~~ Exc
+    S5 ~~~ S7
+    S6 ~~~ Exc
+    S4 -.->|"not delivered"| Exc
+    S3 -.->|"not JSON"| Exc
+    S2 -.->|"never mounted"| Exc
 
-    classDef ours fill:#4ECDC4,stroke:#0B7285,color:#000
-    classDef yours fill:#FFE4B5,stroke:#E8890C,color:#000
-    classDef error fill:#E63946,stroke:#9D0208,color:#fff
-    classDef success fill:#95D5B2,stroke:#2D6A4F,color:#000
-    class Redirect,Mount,Parse,HB,First,Flusher,Build,Assemble,Stop,Restore ours
-    class Call yours
+    classDef main fill:#98f0ee,stroke:#076261,stroke-width:1.5px,color:#000000,font-weight:600
+    classDef user fill:#fedfb9,stroke:#805307,stroke-width:1.5px,color:#000000,font-weight:600
+    classDef neutral fill:#ffffff,stroke:#59636e,stroke-width:1.5px,color:#000000,font-weight:600
+    classDef success fill:#d4f8da,stroke:#05602b,stroke-width:1.5px,color:#000000,font-weight:600
+    classDef error fill:#ffaba4,stroke:#83312e,stroke-width:1.5px,color:#000000,font-weight:600
+    class S1,S2,S3,S4,S5,S7 main
+    class S6 user
+    class Drain neutral
+    class Ok success
     class Exc error
-    class Start,OK success
 ```
 
-The diagram above is in execution order. The sections below are grouped by
-**concept** — envelope, redirection, heartbeats, the flusher, the mount-wait,
-dev mode, errors — not by execution order, so the mount-wait (step 2 in the
-diagram) is described well below the heartbeat: follow the diagram for sequence.
-Each concern has a "why", because the behavior is the contract — getting it
-subtly wrong (a dropped heartbeat, an uncaught exception) breaks a running
-workflow, not just a test.
+## From the watchdog to `run()`
 
-## The wire envelope
+<sub>source: `lambda-base/index.py#main`</sub>
 
-<sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/_wire.py#AtmJobBatchRequest`</sub>
+The image runs the classic OpenFaaS watchdog, which starts `python3 index.py`
+for each request, passes the request on stdin, and returns what the process
+writes to stdout, with stderr combined into it, as the response. The bootstrap
+reads stdin, loads the handler through the package's one `onedata.lambda` entry
+point, imports the SDK, and calls `run(handler, raw)`.
 
-The request is one JSON object: a `ctx` (shared across the batch — ids, tokens,
-`heartbeatUrl`, `timeoutSeconds`, `logLevel`, and the user `config`) and an
-`argsBatch` — a list of per-job args objects. Each args object carries a `__meta`
-envelope holding the framework-assigned `traceId` alongside the lambda's own
-argument keys.
+Before it loads anything of the lambda, the bootstrap takes the process's
+output over (`lambda-base/index.py#_take_over_output`): it keeps a copy of the
+descriptor of stdout for the response, and sends descriptors 1 and 2 to
+`/tmp/lambda.out` until the process ends. The response is then the one thing
+written to the real stdout. The file gets the rest, also what's printed
+outside `run()`: a warning at the import of the handler's module, the output
+of a thread that the handler left running, a message Python writes on its way
+out. The bootstrap sets stdout to line buffering, so that a `print` lands in
+the file among the runtime's log lines, in the order things happened. In
+[dev mode](#dev-mode-and-debug-mode) the bootstrap leaves the output on the
+console.
 
-`run()` treats the parsed JSON as a *shape assertion, not validation*:
-`json.loads` returns `Any`, and a malformed request surfaces as the top-level
-exception envelope rather than a type error. `_build_job` strips `__meta` off each
-args object — the `traceId` becomes `Job.trace_id`, the rest becomes `Job.args` —
-and a missing `__meta.traceId` is treated as a malformed request, so contract
-drift fails loudly instead of being masked.
+The bootstrap answers for what fails outside `run()`. Before `run()`: an output
+file that can't be opened, or a missing or a second entry point, with a
+one-line exception, and anything else, such as a handler module that doesn't
+import, with a traceback. After `run()`: a response
+that JSON can't hold, with a traceback too. `NaN` and the infinities count as
+such: the bootstrap serializes with `allow_nan=False`.
 
-The response is the mirror shape: `{"resultsBatch": [...]}` whose length equals
-`argsBatch`, each entry a result, `None`, or an `AtmException`. A failure that
-cannot be attributed to one job is the alternative envelope, `{"exception": ...}`.
+## The wire envelope (steps 3 and 5)
 
-## Output redirection
+<sub>source:
+`onedata-lambda-sdk/onedata_lambda_sdk/_wire.py#AtmJobBatchRequest`</sub>
 
-<sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/runtime.py#_redirected_streams`</sub>
+A request, with the context shared by the batch and one object of arguments
+per job:
 
-OpenFaaS reads the function's stdout as the response, so a stray `print` — from
-the handler or any library it calls — would corrupt it. `run()` redirects file
-descriptors 1 and 2 to `LAMBDA_OUTPUT_LOG` (`/tmp/lambda.out`) for the duration
-of the call, at the **fd level** (`os.dup2`) so writes from C extensions and
-subprocesses are captured too, not just Python's `sys.stdout`.
+```json
+{
+  "ctx": {
+    "userId": "…",
+    "spaceId": "…",
+    "atmWorkflowExecutionId": "…",
+    "oneproviderId": "…",
+    "oneproviderDomain": "…",
+    "onezoneDomain": "…",
+    "accessToken": "…",
+    "heartbeatUrl": "…",
+    "timeoutSeconds": 1800,
+    "logLevel": "info",
+    "config": {"algorithm": "md5"}
+  },
+  "argsBatch": [
+    {"file": {"fileId": "…"}, "__meta": {"traceId": "…"}}
+  ]
+}
+```
 
-The contextmanager restores the saved descriptors in a `finally`, and closes the
-two `os.dup` copies it made — `run()` is called once per request in a
-long-lived process, so leaking two fds per call would eventually hit the fd
-limit. In [dev mode](#dev-mode) the redirect is skipped entirely so output stays
-visible on the console.
+The two responses, of a batch that was processed and of one that failed as a
+whole:
 
-## Heartbeats
+```json
+{"resultsBatch": [{"result": {"checksum": "…"}}]}
+```
 
-<sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/runtime.py#_make_heartbeat_sender`</sub>
+```json
+{"exception": "…"}
+```
 
-A heartbeat tells Oneprovider the batch is still alive; without one within
-`timeoutSeconds`, the job is reclaimed. Two pieces:
+Nothing validates the request up front: a key that is missing surfaces where
+it's first read, as the top-level exception. Two keys never do, `logLevel` and
+`config`, which default to `info` and to nothing. `_build_job` takes `__meta`
+off each object of arguments: the `traceId` becomes `Job.trace_id` and the
+rest `Job.args`. A job without `__meta.traceId` fails the batch, so that a
+change of the contract shows instead of being covered up.
 
-- **The mandatory first heartbeat** (`_deliver_first_heartbeat`) is sent before
-  the handler runs, with up to `FIRST_HEARTBEAT_RETRIES` attempts — it confirms
-  the batch actually started. If it never lands, `run()` returns a top-level
-  exception rather than running the handler.
-- **The throttled sender** sends at most one POST per `0.1 × timeoutSeconds`; a
-  call inside that window is a no-op reported as success, since a fresh heartbeat
-  already exists. `force=True` bypasses the throttle (used only for the first
-  heartbeat).
+`run()` passes the handler's list through as `resultsBatch`. Oneprovider
+checks that it has one entry per job, each a result object, `null`, or an
+exception.
 
-`last_sent_at` is guarded by a lock so parallel `@per_job` workers don't tear it;
-the POST itself runs outside the lock, so the worst a race causes is one extra
-(harmless) heartbeat. The internal sender's signature (`*, force` → `bool`) is
-narrowed to a plain `Callable[[], None]` before it reaches the handler-facing
-services, so the throttle-bypass and the success flag never leak into the inward
-contract.
+## Output redirection (step 1)
 
-## The streaming flusher lifecycle
+<sub>source:
+`onedata-lambda-sdk/onedata_lambda_sdk/runtime.py#_redirected_streams`</sub>
 
-<sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/streaming.py#StreamFlusher`</sub>
+A `print` from the handler, or from a library it calls, would land in the
+response. `run()` sends file descriptors 1 and 2 to `/tmp/lambda.out` for the
+time of the call. It does so at the level of the descriptors (`os.dup2`), so
+that C extensions and subprocesses are covered too, and not `sys.stdout`
+alone. The runtime's own log lines go to stderr, and so to the same file.
 
-Buffered result streams (see [Streaming logs and stats](../guides/streaming-logs-and-stats.md))
-share one `StreamFlusher` per run. It is a daemon thread, **lazily started on
-first enqueue**, that drains its lock-guarded buffer every `FLUSH_INTERVAL_SEC`,
-grouping items per stream name into one append to `/out/<name>`, and heartbeats
-after each non-empty flush (so a streaming handler stays alive without calling
-`heartbeat()` itself).
+The context manager puts the descriptors back in a `finally` and closes the
+copies it made. In [dev mode](#dev-mode-and-debug-mode) it does nothing.
 
-`run()` constructs the flusher and wraps the handler in `try/finally:
-flusher.stop()`, so **buffered streams drain even when the handler raises**.
-`stop()` sets the stop flag, joins the thread, and does a final drain; it is safe
-to call when the flusher was never started (a handler that streamed nothing).
-Loggers are wired as *unbuffered* — they bypass the flusher and write directly —
-because log entries are low-frequency and worth keeping even on a mid-batch
-crash.
+Under the image's bootstrap both descriptors are on that file before `run()`
+starts, so there the redirect changes nothing. It's what keeps the output out
+of the response under a caller that hasn't redirected.
+
+## The Oneclient mount wait (step 2)
+
+<sub>source:
+`onedata-lambda-sdk/onedata_lambda_sdk/runtime.py#_await_oneclient_mount`</sub>
+
+Oneprovider sets two variables from the lambda's schema: `ONECLIENT_MOUNTED` and
+`ONECLIENT_MOUNT_POINT`, which the `oneclient` helpers read too. With the first
+at `true`, `run()` polls the directory that the second names, every 0.5 s, until
+it lists an entry. A directory that isn't there yet, or one that fails to list,
+counts as not mounted yet. After 120 s without an entry, the request ends in the
+top-level exception "Failed to mount Oneclient"; without the mount point's
+variable, it ends the same way at once. A lambda without a mount skips the wait,
+and so does dev mode.
+
+The wait comes before the first heartbeat on purpose: until Oneclient is
+mounted the lambda hasn't started processing, and the first heartbeat says
+that it has.
+
+## Heartbeats (step 4)
+
+<sub>source:
+`onedata-lambda-sdk/onedata_lambda_sdk/runtime.py#_make_heartbeat_sender`</sub>
+
+A heartbeat tells Oneprovider that the batch is alive. From the first one on,
+Oneprovider marks a batch as failed when its last heartbeat is older than
+`timeoutSeconds`; it notices at its next periodic check, not when the time
+runs out.
+
+- **The first heartbeat is mandatory.** `_deliver_first_heartbeat` sends it
+  before the handler runs, in up to 10 attempts that are 5 s apart: it tells
+  Oneprovider that the batch started. If none gets through, the request ends
+  in the top-level exception "Failed to deliver first heartbeat".
+- **Later heartbeats are throttled.** Within a tenth of `timeoutSeconds` after
+  a delivered heartbeat, a call sends nothing and counts as delivered.
+- **A failed POST starts no such window.** Every later call tries again until
+  one gets through, since a heartbeat that didn't arrive is the one worth
+  repeating. With Oneprovider out of reach, each call then waits up to 10 s for
+  its request.
+- **The POST verifies Oneprovider's certificate** only when
+  `VERIFY_SSL_CERTIFICATES` is `true`, which Oneprovider sets with the other
+  variables.
+
+A lock guards the time of the last delivered heartbeat, because the workers of
+a parallel `@per_job` handler call the sender at once. The POST runs outside
+the lock: the worst that a race does is one extra heartbeat from each caller.
+
+The sender takes `force`, which skips the throttle, and returns whether a fresh
+heartbeat exists. Only `_deliver_first_heartbeat` passes `force` and reads the
+returned flag, to know whether to try again. What the handler and the stream
+services get is narrowed to a call without arguments and without a result, so
+that `force` and the flag never reach the handler-facing API.
+
+## The handler call (step 6)
+
+<sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/perjob.py#per_job`</sub>
+
+`run()` knows one shape of handler: a function of the jobs and the context
+that returns a list. `@per_job` makes that shape out of a function of one job.
+The function it returns runs the `precondition` once, then the jobs, one after
+another or on a thread pool of `max_workers` threads. It puts each result at
+its job's position, whichever job finishes first, and asks for a heartbeat
+after each job. `_run_one` turns what a job raises into an exception at that
+position, which is why a job under `@per_job` can't fail its batch, and a
+batch handler that raises does.
+
+## The stream flusher (steps 5 to 7)
+
+<sub>source:
+`onedata-lambda-sdk/onedata_lambda_sdk/streaming.py#StreamFlusher`</sub>
+
+The buffered streams of a run share one `StreamFlusher`; see
+[Streaming logs and stats](../guides/streaming-logs-and-stats.md) for what the
+handler sees of it. The diagram follows the flusher through one run: what
+`run()` does with it around the handler, and what its thread does in between.
 
 ```mermaid
+---
+config:
+  flowchart:
+    rankSpacing: 30
+    nodeSpacing: 30
+    wrappingWidth: 400
+    subGraphTitleMargin:
+      top: 0
+      bottom: 8
+---
 flowchart TD
-    Create["🧰 run() creates StreamFlusher<br/>(thread not started)"] --> FirstEnq{first buffered<br/>stream_item?}
-    FirstEnq -->|"yes · lazy start"| Loop
-
-    subgraph Thread["🔄 flusher daemon thread"]
-        direction TB
-        Loop[sleep FLUSH_INTERVAL_SEC] --> Drain[drain buffer, grouped per name]
-        Drain --> Append["append newline-JSON → /out/&lt;name&gt;"]
-        Append --> HBcheck{flushed anything?}
-        HBcheck -->|yes| HB[💓 heartbeat]
-        HB --> Loop
-        HBcheck -->|no| Loop
+    %% Layout: the edge to the thread ends at the frame's border, so that it
+    %% doesn't cut through the title. It is one rank longer than it needs, to
+    %% arrive from straight above: mermaid 10.9 ends a slanted edge short of a
+    %% frame that has a subGraphTitleMargin. "Append ---> Out" puts the files one
+    %% rank lower, which leaves the rank above them to the unbuffered writers.
+    %% wrappingWidth keeps a node's label on its lines in mermaid 11 and newer,
+    %% which wrap at 200 px; 10.9 doesn't wrap.
+    Create["run() creates the StreamFlusher<br/>no thread yet"]
+    Handler["the handler runs<br/>the lambda's code"]
+    subgraph Thread["the flusher's thread"]
+        Wait["⏱️ wait 1 s<br/>FLUSH_INTERVAL_SEC"]
+        Take["📬 take what is queued"]
+        Append["append it, stream by stream"]
+        Keep["keep the first failure<br/>for stop() to raise"]
+        Beat["💓 ask for a heartbeat<br/>if a stream was written"]
     end
+    Direct["unbuffered streamers, loggers<br/>in the caller's thread"]
+    Out[("📄 /out/&lt;name&gt;")]
+    Stop["run() calls stop(), in a finally<br/>ends the loop, joins the thread"]
+    Last["one last flush<br/>of what is still queued"]
+    Done(["✅ stop() returns"])
+    Raise(["❌ stop() raises the failure"])
 
-    Stop["run() finally · stop()<br/>set flag + join + final drain"]
-    Loop -.->|"handler returns / raises"| Stop
+    Create --> Handler
+    Handler --->|"its first buffered item<br/>starts the thread"| Thread
+    Handler -->|"returns or raises"| Stop
+    Beat -->|"until stop()"| Wait
+    Wait --> Take --> Append
+    Append -.->|"a stream's write fails"| Keep
+    Keep -.-> Beat
+    Append --> Beat
+    Append ---> Out
+    Direct -.->|"append at once"| Out
+    Stop --> Last
+    Last --> Done
+    Last -.->|"a failure was kept"| Raise
 
-    Unbuf["✍️ unbuffered streamer / logger"] -.->|"writes directly · bypasses thread"| Out["📄 /out/&lt;name&gt;"]
-    Append --> Out
-
-    classDef ours fill:#4ECDC4,stroke:#0B7285,color:#000
-    classDef yours fill:#FFE4B5,stroke:#E8890C,color:#000
-    classDef data fill:#E6E6FA,stroke:#5B4B8A,color:#000
-    class Create,FirstEnq,Loop,Drain,Append,HBcheck,HB,Stop ours
-    class Unbuf yours
+    classDef main fill:#98f0ee,stroke:#076261,stroke-width:1.5px,color:#000000,font-weight:600
+    classDef user fill:#fedfb9,stroke:#805307,stroke-width:1.5px,color:#000000,font-weight:600
+    classDef data fill:#ddc7ff,stroke:#5d3888,stroke-width:1.5px,color:#000000,font-weight:600
+    classDef neutral fill:#ffffff,stroke:#59636e,stroke-width:1.5px,color:#000000,font-weight:600
+    classDef success fill:#d4f8da,stroke:#05602b,stroke-width:1.5px,color:#000000,font-weight:600
+    classDef error fill:#ffaba4,stroke:#83312e,stroke-width:1.5px,color:#000000,font-weight:600
+    classDef group fill:none,stroke:#848d97,stroke-width:1px
+    class Create,Stop,Last,Wait,Take,Append,Beat main
+    class Handler user
     class Out data
+    class Keep,Direct neutral
+    class Done success
+    class Raise error
+    class Thread group
 ```
 
-## The Oneclient mount-wait
-
-<sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/runtime.py#_await_oneclient_mount`</sub>
-
-When `ONECLIENT_MOUNTED=true`, `run()` waits before handing work to the handler:
-it reads the mount point from `ONECLIENT_MOUNT_POINT` (the same variable the
-`oneclient` helpers expose to handlers) and polls until the directory is
-non-empty, up to `MOUNT_POINT_TIMEOUT_SEC` (120 s). A mount that never appears,
-or a missing mount-point variable, raises `_OneclientMountError` → a top-level
-exception. Lambdas that do not use a mount skip the wait entirely, as does dev
-mode.
-
-## Dev mode
-
-<sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/runtime.py#_is_dev_mode`</sub>
-
-`ONEDATA_LAMBDA_DEV=1` switches three behaviors for running the real runtime off
-a fixture: heartbeats are logged to stderr instead of POSTed, the stdout/stderr
-redirect is skipped, and the mount-wait is skipped. This is what lets
-`testing.run_local` (as used in the
-[checksum runtime test](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/tests/test_runtime.py))
-and a hand-written `run_local.py` drive `run()` in-process —
-the same code path the image uses, minus the network and the mount.
+- **The thread starts on the first buffered item**, so a handler that streams
+  nothing pays for no thread. `stop()` on a flusher that never started only
+  finds an empty queue.
+- **`stop()` runs in a `finally`**, so what's queued is written also when the
+  handler raises.
+- **A failed write doesn't end the thread.** The stream loses the items of
+  that flush, the good ones with the bad one. The flusher keeps the first
+  failure, writes the other streams, and goes on flushing; `stop()` raises the
+  failure after the last flush. A run that lost items then ends in a top-level
+  exception and not in a success.
+- **A line is serialized before its file is opened.** An item that JSON can't
+  hold fails the write with the file untouched, so no half line is left for
+  the next item to land on. `NaN` and the infinities are such items
+  (`allow_nan=False`): `json.dumps` would write them as lines that aren't
+  JSON.
+- **One instance per name.** The context's factories hold one instance per
+  stream name, a streamer or a logger, behind one lock, because parallel jobs
+  open names at once. A name that is open as the one and asked for as the
+  other raises `ValueError`: two instances would write one file, each under a
+  lock of its own. So does a name opened in one mode and asked for in the
+  other: handing the open streamer back would give a caller who asked for
+  direct writes a buffered stream.
 
 ## Errors become envelopes
 
-`run()` never raises for an expected failure — every exit is a JSON envelope:
+<sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/runtime.py#run`</sub>
 
-- A **malformed request** or a **whole-batch handler error** becomes a top-level
-  `{"exception": ...}`. A `JobException` raised at batch level reports just its
-  message; any other exception carries a full traceback.
-- A **first-heartbeat failure** or a **mount failure** becomes a specific
-  top-level exception with its own message.
-- **Per-job failures never reach `run()`'s top level**: the `@per_job` adapter
-  catches them in `_run_one` and places an `AtmException` at that job's index, so
-  one bad job does not fail the batch.
+Whatever fails once the redirect is in place leaves `run()` as a response:
 
-> [!NOTE]
-> This split — `JobException` → clean message, any other exception → traceback —
-> is applied in two places: per job in `perjob._run_one`, and at batch level in
-> `run()`. Keep them consistent when changing either.
+| Failure | Response |
+|---|---|
+| a job raises under `@per_job` | `resultsBatch`, with an exception at that job's position |
+| the handler, or a `precondition`, raises `JobException` | a top-level exception with the message |
+| the mount never appears, or the first heartbeat isn't delivered | a top-level exception with a fixed message |
+| anything else: a request that doesn't parse, any other exception from the handler, an item that a buffered stream couldn't write | a top-level exception with the traceback |
 
-<sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/perjob.py#_run_one`</sub>
+- **An unbuffered stream that can't write raises in the handler**, so it
+  takes the row of whatever the handler does with the exception.
+- **`JobException` gives a message, anything else a traceback.** The split is
+  made in two places, per job in `_run_one` of `perjob.py` and per batch in
+  `run()`. They change together.
+- **Both catch `BaseException`**, so that a handler that calls `sys.exit()`
+  still gets Oneprovider an answer. `KeyboardInterrupt` passes: in a local run
+  it stops the run.
+
+## Dev mode and debug mode
+
+<sub>source:
+`onedata-lambda-sdk/onedata_lambda_sdk/runtime.py#_is_dev_mode`</sub>
+
+`ONEDATA_LAMBDA_DEV=1` runs `run()` without what needs a deployment: a
+heartbeat is logged and not sent, the output isn't redirected, and the wait
+for the mount is skipped. `testing.run_local` sets it, which is how a test
+drives the code that the image runs. The image's bootstrap reads the same
+variable, and with it leaves the output on the console.
+
+`DEBUG_MODE=true`, which Oneprovider sets from its
+`openfaas_function_debug_mode` option, makes the runtime log the whole
+request and, once the handler has returned and the streams are drained, the
+response.
+
+> [!WARNING]
+> **Debug mode writes the request's access token to `/tmp/lambda.out`**, as
+> part of the logged request.
