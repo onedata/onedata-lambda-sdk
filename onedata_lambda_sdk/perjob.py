@@ -14,7 +14,7 @@ import functools
 import traceback
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any
+from typing import Any, Protocol, overload
 
 from .job import Job, JobContext, JobException
 from .types import AtmException
@@ -33,6 +33,29 @@ Precondition = Callable[[JobContext[Any]], None]
 # worker count (each job may hold a read buffer). Lambdas whose profile differs pass their
 # own `max_workers`.
 DEFAULT_MAX_WORKERS = 10
+
+
+class PerJobDecorator(Protocol):
+    """What `per_job(...)` with parameters returns: the decorator of a per-job handler."""
+
+    def __call__[A, C, R](
+        self, handle: Callable[[Job[A], JobContext[C]], R], /
+    ) -> Callable[[list[Job[A]], JobContext[C]], list[R | AtmException]]: ...
+
+
+# The two ways to apply it, typed apart so that the decorated handler keeps the types of
+# the one it wraps: `(job: Job[A], ctx: JobContext[C]) -> R` becomes
+# `(jobs: list[Job[A]], ctx: JobContext[C]) -> list[R | AtmException]`.
+@overload
+def per_job[A, C, R](
+    handle: Callable[[Job[A], JobContext[C]], R], /
+) -> Callable[[list[Job[A]], JobContext[C]], list[R | AtmException]]: ...
+
+
+@overload
+def per_job(
+    *, max_workers: int = 1, precondition: Precondition | None = None
+) -> PerJobDecorator: ...
 
 
 def per_job(
@@ -106,7 +129,7 @@ def _run_parallel(
         }
         for future in as_completed(future_to_index):
             index = future_to_index[future]
-            results[index] = future.result()  # _run_one never raises
+            results[index] = future.result()  # _run_one turns every failure into a result
             ctx.heartbeat()
     return results
 
@@ -117,6 +140,10 @@ def _run_one(handle_one: PerJobHandler, job: Job[Any], ctx: JobContext[Any]) -> 
     except JobException as ex:
         # A known, expected failure -- report just the message, no traceback noise.
         return AtmException(exception=str(ex))
-    except Exception:
-        # An unexpected bug -- keep the full traceback for debugging.
+    except KeyboardInterrupt:
+        # Ctrl-C in a local run stops the run; it is not this job's failure.
+        raise
+    except BaseException:
+        # An unexpected bug -- keep the full traceback for debugging. `BaseException`, not
+        # `Exception`: a handler that calls `sys.exit()` fails its job, not the process.
         return AtmException(exception=traceback.format_exc())

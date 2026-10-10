@@ -63,8 +63,33 @@ class JobContext[C]:
     them in its workflow schema), so `logger(name)` requires the name explicitly -- just
     like `result_streamer(name)`. "logs" is only a common convention, not a requirement.
 
-    `raw` is an escape hatch to the full wire request context for fields not surfaced
-    here. The runtime (`run()`) constructs this; handlers only read it.
+    The runtime (`run()`) constructs this; handlers only read it.
+
+    Fields
+    --------
+    config
+        The task's configuration: the values of the lambda's config parameters.
+    user_id
+        Id of the user who scheduled the workflow execution.
+    space_id
+        Id of the space in context of which the workflow is executed.
+    workflow_execution_id
+        Id of the workflow execution.
+    oneprovider_id
+        Id of the Oneprovider that scheduled the job.
+    oneprovider_domain
+        Domain of that Oneprovider.
+    onezone_domain
+        Domain of the Onezone service that manages the Onedata environment.
+    access_token
+        Token that authorizes operations in Onedata.
+    timeout_seconds
+        The time from the last heartbeat after which Oneprovider marks the job batch as
+        failed.
+    log_level
+        The lowest severity that audit logs keep; `logger(name)` drops entries below it.
+    raw
+        The full wire request context, as an escape hatch for a field not surfaced above.
     """
 
     def __init__(
@@ -105,7 +130,13 @@ class JobContext[C]:
         self._heartbeat()
 
     def result_streamer(self, name: str, *, buffered: bool = True) -> "ResultStreamer":
-        """Open a result/measurement stream by name (buffered by default)."""
+        """
+        Open a result/measurement stream by name (buffered by default).
+
+        A stream keeps the mode of its first open for the whole batch: asking for the
+        same name in the other mode raises `ValueError`, and so does a name that is open
+        as a logger.
+        """
         return self._result_streamer_factory(name, buffered=buffered)
 
     def logger(self, name: str) -> "Logger":
@@ -114,6 +145,7 @@ class JobContext[C]:
 
         The name is the lambda's choice (declare it in the workflow schema); "logs" is a
         common convention, not a requirement. Logs are written unbuffered, so they are
-        kept even if the handler crashes mid-batch.
+        kept even if the handler crashes mid-batch. A name that is open as a result
+        stream raises `ValueError`.
         """
         return self._logger_factory(name)

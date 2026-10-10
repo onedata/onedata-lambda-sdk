@@ -39,6 +39,7 @@ __license__ = "This software is released under the MIT license cited in LICENSE.
 import contextlib
 import json
 import os
+import traceback
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any
@@ -47,7 +48,13 @@ from ._wire import AtmJobBatchRequestCtx
 from .job import Job, JobContext
 from .logging import Logger
 from .runtime import ENV_DEV_MODE, run
-from .streaming import ResultStreamer
+from .streaming import (
+    KIND_LOGGER,
+    KIND_RESULT_STREAM,
+    ResultStreamer,
+    require_mode,
+    require_one_kind,
+)
 from .types import AtmObject, LogLevel
 
 
@@ -71,8 +78,11 @@ class _RecordingStreamer(ResultStreamer[Any]):
 
     # Deliberately bypasses ResultStreamer.__init__ (no flusher/heartbeat/out_dir needed):
     # both public methods are overridden to append to the sink, so no inherited code runs.
-    def __init__(self, result_name: str, sink: list[Any]) -> None:
+    def __init__(self, result_name: str, sink: list[Any], *, buffered: bool) -> None:
         self.result_name = result_name
+        # Recorded only so that reopening a stream in the other mode fails as it does in
+        # the runtime; the sink gets every item at once either way.
+        self.buffered = buffered
         self._sink = sink
 
     def stream_item(self, item: Any) -> None:
@@ -117,10 +127,11 @@ class RecordedContext:
     @property
     def heartbeats(self) -> int:
         """
-        How many times the handler called `ctx.heartbeat()` explicitly.
+        How many times `ctx.heartbeat()` was called: by the handler, and by `@per_job`
+        after each job.
 
         Unlike the real runtime, the recording streamers/loggers do not emit heartbeats,
-        so this counts only direct `ctx.heartbeat()` calls.
+        so a write to a stream adds nothing here.
         """
         return self._heartbeats.value
 
@@ -160,18 +171,21 @@ def build_job_context(
     def heartbeat() -> None:
         heartbeats.increment()
 
+    # As the runtime does: one name is a result stream or a logger, in one mode.
     streamers: dict[str, _RecordingStreamer] = {}
-
-    def result_streamer_factory(name: str, *, buffered: bool = True) -> ResultStreamer[Any]:
-        streamer = streamers.get(name)
-        if streamer is None:
-            streamer = _RecordingStreamer(name, streams.setdefault(name, []))
-            streamers[name] = streamer
-        return streamer
-
     loggers: dict[str, _RecordingLogger] = {}
 
+    def result_streamer_factory(name: str, *, buffered: bool = True) -> ResultStreamer[Any]:
+        require_one_kind(name, loggers, other=KIND_LOGGER, requested=KIND_RESULT_STREAM)
+        streamer = streamers.get(name)
+        if streamer is None:
+            streamer = _RecordingStreamer(name, streams.setdefault(name, []), buffered=buffered)
+            streamers[name] = streamer
+        require_mode(streamer, buffered=buffered)
+        return streamer
+
     def logger_factory(name: str) -> Logger:
+        require_one_kind(name, streamers, other=KIND_RESULT_STREAM, requested=KIND_LOGGER)
         logger = loggers.get(name)
         if logger is None:
             logger = _RecordingLogger(name, logs.setdefault(name, []))
@@ -220,7 +234,8 @@ def build_job_context(
 class LocalRunResult:
     """The outcome of `run_local`: the response envelope plus captured stream contents."""
 
-    # The dict `run()` returned -- `{"resultsBatch": [...]}` or `{"exception": ...}`.
+    # The response as it is sent, through JSON -- `{"resultsBatch": [...]}` or
+    # `{"exception": ...}`.
     envelope: dict[str, Any]
     # Items written to each `/out/<name>` stream during the run (parsed JSON lines), by name.
     streams: dict[str, list[Any]]
@@ -289,7 +304,20 @@ def run_local(
     raw = request if isinstance(request, str) else json.dumps(request)
     with _dev_mode():
         envelope = run(handler, raw, out_dir=os.fspath(out_dir))
-    return LocalRunResult(envelope=dict(envelope), streams=_read_streams(out_dir))
+    return LocalRunResult(envelope=_as_sent(envelope), streams=_read_streams(out_dir))
+
+
+def _as_sent(envelope: Any) -> dict[str, Any]:
+    """
+    The response as Oneprovider gets it: through JSON, the way the image's bootstrap
+    writes it. A result that JSON can't hold becomes the exception that the bootstrap
+    answers with, so a test sees what the image would send; a tuple comes back a list.
+    """
+    try:
+        sent: dict[str, Any] = json.loads(json.dumps(envelope, allow_nan=False))
+    except Exception:
+        return {"exception": traceback.format_exc()}
+    return sent
 
 
 @contextlib.contextmanager

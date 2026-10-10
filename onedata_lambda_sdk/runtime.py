@@ -29,7 +29,14 @@ from ._wire import AtmJobArgs, AtmJobBatchRequest, AtmJobBatchRequestCtx, AtmJob
 from .job import Job, JobContext, JobException
 from .logging import DEFAULT_LOG_LEVEL, Logger
 from .oneclient import ENV_MOUNT_POINT
-from .streaming import ResultStreamer, StreamFlusher
+from .streaming import (
+    KIND_LOGGER,
+    KIND_RESULT_STREAM,
+    ResultStreamer,
+    StreamFlusher,
+    require_mode,
+    require_one_kind,
+)
 from .types import AtmException
 
 
@@ -38,7 +45,8 @@ from .types import AtmException
 # dependency on the environment is visible at a glance. Read via `_get_env` at call time
 # (not import time) so tests and dev-mode can set them per run.
 ENV_VERIFY_SSL: Final[str] = "VERIFY_SSL_CERTIFICATES"
-ENV_DEBUG_MODE: Final[str] = "OPENFAAS_FUNCTION_DEBUG_MODE"
+# Set by Oneprovider from its `openfaas_function_debug_mode` setting.
+ENV_DEBUG_MODE: Final[str] = "DEBUG_MODE"
 ENV_ONECLIENT_MOUNTED: Final[str] = "ONECLIENT_MOUNTED"
 ENV_DEV_MODE: Final[str] = "ONEDATA_LAMBDA_DEV"
 # The mount-point env name is owned by `oneclient` (one source of truth shared with the
@@ -76,11 +84,11 @@ def run(
 
     Owns everything between the raw request and the handler:
 
-    * parse the request into the per-batch `JobContext` and the `Job` list;
     * redirect stdout/stderr to LAMBDA_OUTPUT_LOG so stray handler prints don't corrupt the
       response, and write the runtime's own lifecycle diagnostics there;
-    * deliver the mandatory first heartbeat, then vend a throttled `heartbeat()` service;
     * wait for the Oneclient mount when the lambda uses one;
+    * parse the request into the per-batch `JobContext` and the `Job` list;
+    * deliver the mandatory first heartbeat, then vend a throttled `heartbeat()` service;
     * dispatch the handler and assemble the envelope.
 
     Never raises for an expected failure: a whole-batch handler error (or a malformed
@@ -103,6 +111,8 @@ def run(
             log("debug", "Lambda is running in debug mode")
 
         try:
+            # Before the first heartbeat on purpose: until Oneclient is mounted the lambda
+            # hasn't started processing, and the first heartbeat says that it has.
             _await_oneclient_mount(log)
 
             # Shape assertion, not validation: json.loads returns Any, and malformed input
@@ -133,15 +143,18 @@ def run(
 
                 log("info", "Calling handler callback")
                 results = handler(jobs, job_ctx)
-                response: AtmJobBatchResponse[Any] = {"resultsBatch": results}
-                if debug_mode:
-                    log("debug", f"Output: {response}")
-                log("info", "Ended request processing")
-
-                return response
             finally:
                 # Drain buffered streams/logs before responding, even on error.
                 flusher.stop()
+
+            # Logged after the drain, which can still turn the response into an exception:
+            # the log must not report a success that wasn't sent.
+            response: AtmJobBatchResponse[Any] = {"resultsBatch": results}
+            if debug_mode:
+                log("debug", f"Output: {response}")
+            log("info", "Ended request processing")
+
+            return response
         except _OneclientMountError:
             log("error", "Request processing failed to mount Oneclient")
             return AtmException(exception="Failed to mount Oneclient")
@@ -154,7 +167,12 @@ def run(
             # `@per_job` turns them into AtmException entries inside the results batch.
             log("error", f"Request processing failed: {ex}")
             return AtmException(exception=str(ex))
-        except Exception as ex:
+        except KeyboardInterrupt:
+            # Ctrl-C in a local run stops the run: nothing waits for a response.
+            raise
+        except BaseException as ex:
+            # `BaseException`, not `Exception`: a handler that calls `sys.exit()` would
+            # otherwise end the process with nothing on stdout.
             log("error", f"Request processing failed with unexpected exception: {ex}")
             return AtmException(exception=traceback.format_exc())
 
@@ -189,9 +207,9 @@ def _redirected_streams() -> Iterator[None]:
         os.dup2(saved_stdout_fd, sys.stdout.fileno())
         os.dup2(saved_stderr_fd, sys.stderr.fileno())
         # `os.dup` above allocated two fresh descriptors; once dup2 has restored fd 1/2 to
-        # point at them, the saved copies are redundant. Close them (and the sink) or we
-        # leak two fds per request -- and run() is called once per request in a long-lived
-        # process, so the leak would accumulate until the fd limit is hit. Closing the
+        # point at them, the saved copies are redundant. Close them (and the sink) or each
+        # call leaks two fds. The image starts a process per request, so nothing would
+        # accumulate there, but run() doesn't rely on its caller for that. Closing the
         # copies does not disturb the just-restored fd 1/2 (independent descriptors).
         os.close(saved_stdout_fd)
         os.close(saved_stderr_fd)
@@ -223,13 +241,23 @@ def _await_oneclient_mount(log: DiagLogger) -> None:
 
     log("info", f"This lambda is using Oneclient; mount point: {mount_point}")
     deadline = time.monotonic() + MOUNT_POINT_TIMEOUT_SEC
+    last_error: OSError | None = None
     while time.monotonic() < deadline:
-        if any(os.listdir(mount_point)):
-            log("info", f"Oneclient mounted: {os.listdir(mount_point)}")
-            return
+        try:
+            entries = os.listdir(mount_point)
+        except OSError as ex:
+            # A mount point that isn't there yet, or a FUSE endpoint that isn't connected
+            # yet, is not mounted *yet*: keep polling, as for an empty directory.
+            last_error = ex
+        else:
+            if entries:
+                log("info", f"Oneclient mounted: {entries}")
+                return
+            last_error = None
         time.sleep(MOUNT_POINT_POLL_INTERVAL_SEC)
 
-    log("error", "Did not manage to mount Oneclient")
+    reason = f": {last_error}" if last_error is not None else ""
+    log("error", f"Did not manage to mount Oneclient{reason}")
     raise _OneclientMountError
 
 
@@ -239,9 +267,10 @@ def _make_heartbeat_sender(
     """
     Build a throttled heartbeat sender returning whether a recent heartbeat is in place.
 
-    Throttled to one POST per `0.1 * timeoutSeconds` (a call within that window is a
-    no-op reported as success, since a fresh heartbeat already exists). `force=True`
-    bypasses the throttle (used for the mandatory first heartbeat).
+    Throttled to one delivered POST per `0.1 * timeoutSeconds` (a call within that window
+    is a no-op reported as success, since a fresh heartbeat already exists). A POST that
+    fails opens no window: every later call tries again until one gets through.
+    `force=True` bypasses the throttle (used for the mandatory first heartbeat).
     """
     if _is_dev_mode():
 
@@ -253,11 +282,12 @@ def _make_heartbeat_sender(
 
     url = ctx_wire["heartbeatUrl"]
     throttle_period = 0.1 * ctx_wire["timeoutSeconds"]
-    verify = _get_env(ENV_VERIFY_SSL) == "true"
+    # On unless Oneprovider turns it off: a container without the variable verifies.
+    verify = _get_env(ENV_VERIFY_SSL) != "false"
     last_sent_at: float | None = None
     # Guards last_sent_at so parallel `@per_job` workers don't tear it. The POST runs
-    # outside the lock (no serializing the network); the worst a race can do is send one
-    # extra heartbeat, which is harmless.
+    # outside the lock (no serializing the network); the worst a race can do is send an
+    # extra heartbeat from each concurrent caller, which is harmless.
     lock = threading.Lock()
 
     def send(*, force: bool = False) -> bool:
@@ -293,10 +323,11 @@ def _make_heartbeat_sender(
 
 
 def _deliver_first_heartbeat(send_heartbeat: Callable[..., bool]) -> None:
-    for _ in range(FIRST_HEARTBEAT_RETRIES):
+    for attempt in range(FIRST_HEARTBEAT_RETRIES):
+        if attempt > 0:
+            time.sleep(FIRST_HEARTBEAT_RETRY_DELAY_SEC)
         if send_heartbeat(force=True):
             return
-        time.sleep(FIRST_HEARTBEAT_RETRY_DELAY_SEC)
     raise _FirstHeartbeatError
 
 
@@ -311,37 +342,45 @@ def _build_jobs_and_context(
     jobs = [_build_job(item) for item in request["argsBatch"]]
 
     # One streamer/logger instance per stream name, shared across the batch's jobs (they
-    # append to the same /out/<name> through the shared flusher).
+    # append to the same /out/<name> through the shared flusher). The lock keeps it at
+    # one when parallel `@per_job` workers open a new name at once: two instances would
+    # each bring a write lock of their own. For the same reason a name is a result
+    # stream or a logger, never both.
+    services_lock = threading.Lock()
     streamers: dict[str, ResultStreamer[Any]] = {}
+    loggers: dict[str, Logger] = {}
 
     def result_streamer_factory(name: str, *, buffered: bool = True) -> ResultStreamer[Any]:
-        streamer = streamers.get(name)
-        if streamer is None:
-            streamer = ResultStreamer(
-                result_name=name,
-                buffered=buffered,
-                flusher=flusher,
-                heartbeat=heartbeat,
-                out_dir=out_dir,
-            )
-            streamers[name] = streamer
+        with services_lock:
+            require_one_kind(name, loggers, other=KIND_LOGGER, requested=KIND_RESULT_STREAM)
+            streamer = streamers.get(name)
+            if streamer is None:
+                streamer = ResultStreamer(
+                    result_name=name,
+                    buffered=buffered,
+                    flusher=flusher,
+                    heartbeat=heartbeat,
+                    out_dir=out_dir,
+                )
+                streamers[name] = streamer
+        require_mode(streamer, buffered=buffered)
         return streamer
-
-    loggers: dict[str, Logger] = {}
 
     def logger_factory(name: str) -> Logger:
         # Logs are low-frequency and worth keeping even on a crash -> direct (unbuffered).
-        logger = loggers.get(name)
-        if logger is None:
-            logger = Logger(
-                result_name=name,
-                buffered=False,
-                flusher=flusher,
-                heartbeat=heartbeat,
-                log_level=log_level,
-                out_dir=out_dir,
-            )
-            loggers[name] = logger
+        with services_lock:
+            require_one_kind(name, streamers, other=KIND_RESULT_STREAM, requested=KIND_LOGGER)
+            logger = loggers.get(name)
+            if logger is None:
+                logger = Logger(
+                    result_name=name,
+                    buffered=False,
+                    flusher=flusher,
+                    heartbeat=heartbeat,
+                    log_level=log_level,
+                    out_dir=out_dir,
+                )
+                loggers[name] = logger
         return logger
 
     job_ctx: JobContext[Any] = JobContext(
