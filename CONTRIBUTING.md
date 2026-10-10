@@ -1,6 +1,4 @@
-<!-- vale Google.Headings = NO -->
 # Contributing to onedata-lambda-sdk
-<!-- vale Google.Headings = YES -->
 
 How to change the SDK. To write a lambda with it, start from the
 [README](README.md).
