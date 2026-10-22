@@ -13,7 +13,7 @@ memory per name:
     assert results == [...]
     assert rc.heartbeats == 2
     assert rc.streams["stats"] == [...]
-    assert rc.logs["logs"] == [{"severity": "info", "content": "..."}]
+    assert rc.logs["logs"] == [{"severity": "info", "content": {"description": "..."}}]
 
 Works for batch handlers and for `@per_job` handlers alike -- a decorated
 per-job handler already has the batch signature. To test the per-job function in
@@ -143,7 +143,7 @@ def build_jobs(args_batch: list[Any]) -> list[Job[Any]]:
 
 def build_job_context(
     *,
-    config: Any = None,
+    config: Any | None = None,
     log_level: LogLevel = "info",
     user_id: str = "test-user",
     space_id: str = "test-space",
@@ -160,10 +160,15 @@ def build_job_context(
     Returns a `RecordedContext` exposing the context (`.context`) plus the captured
     `.logs`, `.streams` and `.heartbeats`.
 
+    Without `config`, the context's config is an empty dict: Oneprovider sends an empty
+    object for a lambda without config parameters, never null.
+
     Note: captured logs are *not* level-filtered -- `log_level` is stored on the context,
     but the recording logger keeps every entry, so a test sees all emitted logs. To
     exercise real level filtering, go through `run_local`.
     """
+    if config is None:
+        config = {}
     logs: dict[str, list[AtmObject]] = {}
     streams: dict[str, list[Any]] = {}
     heartbeats = _Counter()
@@ -244,7 +249,7 @@ class LocalRunResult:
 def build_request(
     args_batch: list[Any],
     *,
-    config: Any = None,
+    config: Any | None = None,
     log_level: LogLevel = "info",
     user_id: str = "test-user",
     space_id: str = "test-space",
@@ -262,7 +267,11 @@ def build_request(
     The integration-layer counterpart to `build_jobs`/`build_job_context`: pass the result to
     `run_local` (or `json.dumps` it and call `run` yourself). Each item of `args_batch` is one
     job's arguments; the `__meta` envelope the framework adds on the wire is injected here.
+    Without `config`, the request carries an empty object, as Oneprovider's does for a lambda
+    without config parameters.
     """
+    if config is None:
+        config = {}
     return {
         "ctx": {
             "userId": user_id,

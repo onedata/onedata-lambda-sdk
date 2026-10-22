@@ -84,8 +84,9 @@ class JobContext[C]:
     access_token
         Token that authorizes operations in Onedata.
     timeout_seconds
-        The time from the last heartbeat after which Oneprovider marks the job batch as
-        failed.
+        The longest silence between two heartbeats that Oneprovider accepts; from the
+        first heartbeat on, it fails a batch whose last one is older, at its next
+        periodic check of timeouts.
     log_level
         The lowest severity that audit logs keep; `logger(name)` drops entries below it.
     raw
@@ -126,7 +127,7 @@ class JobContext[C]:
         self._logger_factory = logger_factory
 
     def heartbeat(self) -> None:
-        """Signal progress for the current job (throttled by the runtime)."""
+        """Tell Oneprovider that the batch is alive (throttled by the runtime)."""
         self._heartbeat()
 
     def result_streamer(self, name: str, *, buffered: bool = True) -> "ResultStreamer":

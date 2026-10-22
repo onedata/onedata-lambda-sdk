@@ -39,7 +39,7 @@ def test_recorded_context_captures_heartbeats_streams_logs() -> None:
 
     assert rc.heartbeats == 2
     assert rc.streams["stats"] == [{"a": 1}]
-    assert rc.logs["logs"] == [{"severity": "info", "content": "hi"}]
+    assert rc.logs["logs"] == [{"severity": "info", "content": {"description": "hi"}}]
     assert ctx.config == {"k": "v"}
 
 
@@ -105,8 +105,8 @@ def test_recording_logger_captures_all_levels_unfiltered() -> None:
     log.error("e")
 
     assert rc.logs["logs"] == [
-        {"severity": "debug", "content": "d"},
-        {"severity": "error", "content": "e"},
+        {"severity": "debug", "content": {"description": "d"}},
+        {"severity": "error", "content": {"description": "e"}},
     ]
 
 
@@ -134,6 +134,11 @@ def test_build_request_injects_meta_trace_ids() -> None:
     ]
     assert request["ctx"]["config"] == {"c": 1}
     assert request["ctx"]["logLevel"] == "info"
+
+
+def test_config_defaults_to_an_empty_object_as_oneprovider_sends() -> None:
+    assert build_request([{"x": 1}])["ctx"]["config"] == {}
+    assert build_job_context().context.config == {}
 
 
 def test_run_local_unsets_dev_mode_when_absent_before(

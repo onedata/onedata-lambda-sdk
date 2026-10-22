@@ -51,8 +51,8 @@ def test_happy_path_envelope_streams_and_logs(tmp_path: Path) -> None:
     assert result.envelope == {"resultsBatch": [{"y": 2}, {"y": 3}]}
     assert result.streams["stats"] == [{"x": 1}, {"x": 2}]
     assert result.streams["logs"] == [
-        {"severity": "info", "content": "processed"},
-        {"severity": "info", "content": "processed"},
+        {"severity": "info", "content": {"description": "processed"}},
+        {"severity": "info", "content": {"description": "processed"}},
     ]
 
 
@@ -203,7 +203,7 @@ def test_logs_filtered_by_level_through_real_logger(tmp_path: Path) -> None:
 
     result = run_local(handle, build_request([{"x": 1}], log_level="warning"), out_dir=tmp_path)
 
-    assert result.streams["logs"] == [{"severity": "warning", "content": "warn"}]
+    assert result.streams["logs"] == [{"severity": "warning", "content": {"description": "warn"}}]
 
 
 def test_accepts_json_string_request(tmp_path: Path) -> None:
