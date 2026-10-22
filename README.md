@@ -1,9 +1,11 @@
 # onedata-lambda-sdk
 
 The Python SDK for writing
-[Onedata automation lambdas](https://onedata.org/docs/stable/glossary/#lambda-workflows):
-the containerized operations that process jobs in
+[Onedata automation lambdas](https://onedata.org/docs/stable/glossary/#lambda-workflows),
+which process jobs in
 [automation workflows](https://onedata.org/docs/stable/glossary/#workflow).
+Onedata's glossary calls the lambda the definition alone, its schema; here
+"lambda" also takes in the handler and the image that runs it.
 You write one handler function per lambda. The SDK, with the base image it
 runs on, does everything between Oneprovider's request and that function.
 

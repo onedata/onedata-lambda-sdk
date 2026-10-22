@@ -5,8 +5,13 @@ source_modules:
   - onedata-lambda-sdk/onedata_lambda_sdk/perjob.py
   - onedata-lambda-sdk/onedata_lambda_sdk/runtime.py
   - onedata-lambda-sdk/onedata_lambda_sdk/types.py
+  - op-worker/src/modules/automation/task/handlers/atm_task_execution_job_handler.erl
+  - op-worker/src/modules/automation/workflow/lane/atm_lane_execution_status.erl
+  - ctool/src/automation/workflow_schema/atm_lane_schema.erl
 source_commits:
-  onedata-lambda-sdk: 49b1b0a
+  onedata-lambda-sdk: ee619fa
+  op-worker: fec9793f15
+  ctool: 66abeef0
 ---
 
 # Writing a handler
@@ -46,7 +51,7 @@ def handle(jobs: list[Job[JobArgs]], ctx: JobContext[TaskConfig]) -> list[JobRes
 |---|---|---|
 | The loop over the jobs | the SDK's | yours |
 | The order of the results | kept by the SDK | yours to keep: one entry per job, in the jobs' order |
-| A job that raises | fails alone | fails the batch, unless you catch it; see [Failures](#failures) |
+| A job that raises | gets an exception of its own; the other jobs keep their results | takes the batch's results with it, unless you catch it; see [Failures](#failures) |
 | Heartbeats | one asked for after each job | yours to call; see [Keep a long job alive](#keep-a-long-job-alive) |
 | Jobs at once | `max_workers`; see [Run jobs in parallel](#run-jobs-in-parallel) | yours to build |
 | A check of the whole batch | `precondition`; see [Validate once with a precondition](#validate-once-with-a-precondition) | the first lines of the handler |
@@ -169,6 +174,16 @@ What Oneprovider gets depends on where it went wrong:
 > while the lane's retries last or by hand, every job of that batch runs
 > again.
 
+Failed jobs also count toward the lane's instant-failure threshold. One
+exception for the whole batch counts every job of the batch as failed. Once
+the failed share of the jobs handed to the task is above the threshold,
+`instantFailureExceptionThreshold` in the lane's schema and 0.1 by default,
+Oneprovider stops the task and its lane run, and a run stopped this way isn't
+retried automatically: only a user can repeat it. The same holds for a run
+that a
+[refused streamed item](streaming-logs-and-stats.md#declare-the-streams-in-the-schema)
+stopped.
+
 In the batch shape you place the failure of a job yourself, as an
 `AtmException` at the job's position:
 
@@ -192,7 +207,8 @@ without results to return. `None` fits a lambda whose every result is streamed.
 A `@per_job` handler returns `None` in the same case.
 
 Oneprovider records a failed job in the task's audit log, as an entry of
-severity `error` under the job's `trace_id`.
+severity `error` under the job's `trace_id`, when the log level of the
+workflow execution lets errors through.
 
 ## Validate once with a precondition
 
@@ -219,9 +235,11 @@ check in the handler would repeat the failure in every job.
 <sub>source:
 `onedata-lambda-sdk/onedata_lambda_sdk/runtime.py#_make_heartbeat_sender`</sub>
 
-Oneprovider marks a batch as failed when no heartbeat arrives within
-`ctx.timeout_seconds`, 30 minutes unless the administrator of Oneprovider
-changed it. The SDK sends the first heartbeat, and asks for one after each job
+From the first heartbeat on, Oneprovider fails a batch that sends none for
+longer than `ctx.timeout_seconds`, 30 minutes unless the administrator of
+Oneprovider changed it. It notices at a periodic check, every 30 minutes as
+shipped, so a silent batch fails 30 to 60 minutes after its last heartbeat.
+The SDK sends the first heartbeat, and asks for one after each job
 of a `@per_job` handler and when items are written to a stream. That leaves two
 cases where you call `ctx.heartbeat()` yourself: a batch handler, and a job that
 can work that long without streaming.
@@ -257,10 +275,11 @@ def handle(job: Job[JobArgs], ctx: JobContext[TaskConfig]) -> JobResult:
 
 `DEFAULT_MAX_WORKERS` is 10: a suggested value that you pass yourself, not what
 `@per_job` uses when you pass nothing. It's a fixed value and not derived from
-`os.cpu_count()`, which reports the host's cores and ignores the CPU limit of
-the lambda's pod. Peak memory also grows with the worker count, because each job
-may hold a read buffer. Pass your own number when the lambda's work calls for
-another, such as one that is light on memory and waits on the network.
+`os.cpu_count()`, which reports the host's cores and ignores a CPU limit that
+the lambda's resources may set on its pod. Peak memory also grows with the
+worker count, because each job may hold a read buffer. Pass your own number
+when the lambda's work calls for another, such as one that is light on memory
+and waits on the network.
 
 > [!WARNING]
 > **Parallel jobs race on what they share.** A handler whose side effects

@@ -6,9 +6,11 @@ source_modules:
   - lambda-base/index.py
   - onedata-lambda-sdk/onedata_lambda_sdk/testing.py
   - onedata-lambda-sdk/onedata_lambda_sdk/runtime.py
+  - op-worker/src/modules/automation/task/executor/platforms/openfaas/atm_openfaas_task_executor.erl
 source_commits:
   lambda-base: 7b36529
-  onedata-lambda-sdk: 49b1b0a
+  onedata-lambda-sdk: ee619fa
+  op-worker: fec9793f15
 ---
 
 # Single-lambda repo
@@ -240,14 +242,11 @@ Then create the lambda in Onedata, with this in its schema:
 | an argument | name `text`, data type `string` |
 | a result | name `length`, data type `number`, relayed as `returnValue` |
 
-The [schema of the echo lambda](https://github.com/onedata/automation-examples/blob/develop/lambdas/echo/echo.json) is a complete schema of this size, as the JSON
-file that Onedata keeps. How each part of a schema meets the handler is in the
-[overview](../_overview.md#what-you-write).
-
-<!-- FLAG: VFS-13164 changes this: link the page of the public documentation
-     that creates a lambda in the GUI and runs it, once the automation chapter
-     is published. This repo covers the handler's code; the GUI steps aren't
-     described here. -->
+The
+[schema of the echo lambda](https://github.com/onedata/automation-examples/blob/develop/lambdas/echo/echo.json)
+is a complete schema of this size, as a dump: the JSON file that an
+automation inventory downloads for a lambda. How each part of a schema meets
+the handler is in the [overview](../_overview.md#what-you-write).
 
 ## What you get
 

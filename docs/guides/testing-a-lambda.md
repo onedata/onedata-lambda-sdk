@@ -6,7 +6,7 @@ source_modules:
   - onedata-lambda-sdk/onedata_lambda_sdk/perjob.py
   - onedata-lambda-sdk/onedata_lambda_sdk/runtime.py
 source_commits:
-  onedata-lambda-sdk: 49b1b0a
+  onedata-lambda-sdk: ee619fa
 ---
 
 # Testing a lambda
@@ -81,7 +81,10 @@ def test_counts_characters() -> None:
 
     assert results == [{"length": 3}, {"length": 7}]
     assert [m["value"] for m in rc.streams["stats"]] == [3, 7]
-    assert rc.logs["logs"][0] == {"severity": "info", "content": "Counting 'abc'"}
+    assert rc.logs["logs"][0] == {
+        "severity": "info",
+        "content": {"description": "Counting 'abc'"},
+    }
     assert rc.heartbeats == 2
 
 def test_one_job() -> None:

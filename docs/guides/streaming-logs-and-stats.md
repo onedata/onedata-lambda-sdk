@@ -8,10 +8,13 @@ source_modules:
   - onedata-lambda-sdk/onedata_lambda_sdk/runtime.py
   - openfaas-lambda-result-streamer/internal/results/results.go
   - op-worker/src/modules/automation/task/handlers/atm_task_execution_stream_handler.erl
+  - op-worker/src/modules/automation/store/container/audit_log/atm_audit_log_store_container.erl
+  - op-worker/include/modules/automation/atm_execution.hrl
+  - openfaas-lambda-result-streamer/internal/config/config.go
 source_commits:
-  onedata-lambda-sdk: 49b1b0a
+  onedata-lambda-sdk: ee619fa
   openfaas-lambda-result-streamer: 10ec18e
-  op-worker: 0e0f7f6579
+  op-worker: fec9793f15
 ---
 
 # Streaming logs and stats
@@ -110,7 +113,7 @@ For an item to arrive in a store, three things have to hold:
 
 | An item needs | Without it |
 |---|---|
-| a `filePipe` result of its stream's name in the schema | it never reaches Oneprovider: the sidecar relays only the declared results, and a lambda with no `filePipe` result gets no sidecar |
+| a `filePipe` result of its stream's name in the schema | it never reaches Oneprovider: the sidecar relays only the declared results. A lambda with no `filePipe` result at all gets no sidecar and no `/out`, and writing the item raises an error |
 | a store that the task maps the result to | it's checked and then dropped |
 | a fit with the data type of the result; for a measurement, a match with one of its measurement specifications by `tsName` | the whole lane run fails |
 
@@ -185,12 +188,15 @@ to return gives `None`.
 - **Both modes keep the batch alive.** Every write asks for a heartbeat; see
   [Keep a long job alive](writing-a-handler.md#keep-a-long-job-alive).
 
-Written isn't yet relayed: the sidecar sends the lines on in chunks, a few
-seconds after they were written at the latest.
+Written isn't yet relayed: the sidecar sends the lines on in chunks, usually
+a few seconds after they were written. It passes on about a thousand values a
+second at most, so a faster stream falls behind, and it sends nothing while its
+connection to Oneprovider is down.
 
 ## Emit log entries
 
-<sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/logging.py#Logger`</sub>
+<sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/logging.py#Logger`,
+`op-worker/src/modules/automation/store/container/audit_log/atm_audit_log_store_container.erl#sanitize_append_request`</sub>
 
 `ctx.logger(name)` opens a stream of log entries:
 
@@ -201,10 +207,16 @@ log.warning("Skipping a file that isn't regular")
 log.error("Failed to read the file")
 ```
 
-Each call appends one entry, `{"severity": "info", "content": "…"}`. There is
-a method for each severity: `debug`, `info`, `notice`, `warning`, `error`,
-`critical`, `alert` and `emergency`, and `log(severity, content)` takes the
-severity as an argument. An entry below the log level of the workflow
+Each call appends one entry. A dict is the entry's content as it is; anything
+else, such as a string, is wrapped:
+`{"severity": "info", "content": {"description": "…"}}`. The audit logs of a
+task and of a workflow take only an object as an entry's content. For an audit
+log that the workflow schema declares with another content type, such as a
+string, build the entry yourself:
+`log.stream_item({"severity": "info", "content": "…"})` writes it unchanged.
+There is a method for each severity: `debug`, `info`, `notice`, `warning`,
+`error`, `critical`, `alert` and `emergency`, and `log(severity, content)`
+takes the severity as an argument. An entry below the log level of the workflow
 execution, which is chosen when the execution is scheduled and arrives as
 `ctx.log_level`, is dropped.
 

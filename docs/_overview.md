@@ -10,10 +10,14 @@ source_modules:
   - lambda-base/build-lambda
   - op-worker/src/modules/automation/task/executor/platforms/openfaas/atm_openfaas_task_executor.erl
   - op-worker/src/modules/automation/task/handlers/atm_task_execution_job_handler.erl
+  - op-worker/src/modules/automation/task/executor/platforms/openfaas/atm_openfaas_task_callback_handler.erl
+  - op-worker/src/workflow_engine/execution_state/workflow_jobs.erl
+  - nats-queue-worker/main.go
 source_commits:
-  onedata-lambda-sdk: 49b1b0a
+  onedata-lambda-sdk: ee619fa
   lambda-base: 7b36529
-  op-worker: 0e0f7f6579
+  op-worker: fec9793f15
+  nats-queue-worker: 81edf8c
 ---
 
 <!-- vale Google.Headings = NO -->
@@ -21,9 +25,12 @@ source_commits:
 <!-- vale Google.Headings = YES -->
 
 `onedata-lambda-sdk` is the Python SDK for writing
-[**Onedata automation lambdas**](https://onedata.org/docs/stable/glossary/#lambda-workflows):
-the containerized operations that process jobs in
+[**Onedata automation lambdas**](https://onedata.org/docs/stable/glossary/#lambda-workflows),
+which process jobs in
 [automation workflows](https://onedata.org/docs/stable/glossary/#workflow).
+Onedata's glossary calls the lambda the definition alone, what these docs call
+the lambda's schema; here "lambda" also takes in the handler that the schema
+describes and the image that runs it.
 Oneprovider sends a lambda its jobs in **batches**, many jobs in one request.
 You write one handler function, and a schema that says what the function takes
 and gives back. Everything between the wire and your function is done for you:
@@ -50,11 +57,13 @@ config:
 ---
 flowchart TD
     %% Layout: the batch edge ends at the image's border, so that it doesn't cut
-    %% through the title; it lands above the first node of the subgraph. The sidecar
-    %% has no edge back to Oneprovider: it would close a cycle, and mermaid 10.9
-    %% then draws Oneprovider at the bottom. wrappingWidth keeps a node's label on
+    %% through the title; it lands above the first node of the subgraph. No edge
+    %% goes back up: one from the sidecar to Oneprovider, or the response's to
+    %% OpenFaaS, would close a cycle, and mermaid 10.9 then draws Oneprovider at the
+    %% bottom or the image beside OpenFaaS. wrappingWidth keeps a node's label on
     %% its lines in mermaid 11 and newer, which wrap at 200 px; 10.9 doesn't wrap.
     Provider["🏢 Oneprovider"]
+    FaaS["☁️ OpenFaaS<br/>gateway, queue and queue worker"]
     subgraph Image["🐳 lambda image"]
         Base["lambda-base<br/>the index.py bootstrap"]
         Sdk["onedata-lambda-sdk<br/>run() + the context's services"]
@@ -63,7 +72,8 @@ flowchart TD
     Streamer["📡 Result Streamer sidecar<br/>relays the files to Oneprovider"]
     Oneclient["💻 Oneclient sidecar"]
 
-    Provider -->|"job batch over HTTP"| Image
+    Provider -->|"job batch"| FaaS
+    FaaS -->|"job batch over HTTP"| Image
     Base -->|"run(handler, raw)"| Sdk
     Sdk -->|"calls"| Handler
     Handler -->|"asks the context for services"| Sdk
@@ -76,7 +86,7 @@ flowchart TD
     classDef group fill:none,stroke:#848d97,stroke-width:1px
     class Base,Sdk internal
     class Handler user
-    class Provider,Streamer,Oneclient external
+    class Provider,FaaS,Streamer,Oneclient external
     class Image group
 ```
 
@@ -120,9 +130,10 @@ compares the two.
 
 `JobArgs`, `TaskConfig` and `JobResult` are your own `TypedDict`s. A `Job`
 carries one job's `args` and its `trace_id`. The `JobContext` is shared by the
-whole batch: it carries the `config` of the task, what identifies the run (the
-user, the space, the workflow execution, Oneprovider and Onezone, an access
-token), and the services below. Each field is described on the class, in
+whole batch: it carries the `config` of the task, what identifies the workflow
+execution and where it runs (the user, the space, the execution, Oneprovider
+and Onezone), an access token, and the services below. Each field is
+described on the class, in
 [`job.py`](https://github.com/onedata/onedata-lambda-sdk/blob/develop/onedata_lambda_sdk/job.py).
 
 | Service | What it does | Guide |
@@ -157,16 +168,21 @@ of the checksum lambda and
 > `TypedDict` is a hint for the type checker. An argument the schema doesn't
 > declare is a `KeyError` in the handler, and a declared result that the
 > returned dict lacks fails the job. Items streamed under a name the schema
-> doesn't declare never reach Oneprovider.
+> doesn't declare never reach Oneprovider, and in a lambda whose schema
+> declares no `filePipe` result at all, writing them raises an error.
+<!-- FLAG: ATM-3 changes this: the missing /out is read from the injector's
+chart, the base image and the SDK; one run on a deployment settles it. -->
 
 ## How a job batch flows
 
 <sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/runtime.py#run`</sub>
 
 A request carries one shared context and a list of per-job arguments, and
-Oneprovider expects a list of results back, one per job. The diagram follows
-one batch that succeeds; when a step fails, the response carries an exception
-instead of results.
+Oneprovider expects a list of results back, one per job. Oneprovider doesn't
+call the lambda itself: it posts the request to OpenFaaS, whose queue worker
+calls the lambda and posts the response back to Oneprovider. The diagram
+follows one batch that succeeds; when a step fails, the response carries an
+exception instead of results.
 
 ```mermaid
 ---
@@ -179,14 +195,15 @@ config:
       bottom: 8
 ---
 flowchart TD
-    %% Layout: Oneprovider is drawn once, at the bottom, where everything returns;
-    %% as the source at the top it would close a cycle, which mermaid 10.9 tangles.
+    %% Layout: OpenFaaS and Oneprovider are drawn once each, at the bottom, where
+    %% the response returns; as the request's source at the top, either would close
+    %% a cycle, which mermaid 10.9 tangles, so the request starts at a port.
     %% The steps are declared in the subgraph and their edges below it, so that the
     %% heartbeat edge comes before "S4 --> S5" and runs down the left side.
     %% "S4 ~~~ Streamer" balances it on the right and keeps the steps in one column.
     %% wrappingWidth keeps a node's label on its lines in mermaid 11 and newer,
     %% which wrap at 200 px; 10.9 doesn't wrap.
-    Request(["📥 POST from Oneprovider<br/>ctx + argsBatch"]) --> Bootstrap["index.py bootstrap"]
+    Request(["📥 POST from OpenFaaS's queue worker<br/>ctx + argsBatch"]) --> Bootstrap["index.py bootstrap"]
     Bootstrap ---> Run
 
     subgraph Run["the SDK's run(handler, raw)"]
@@ -204,7 +221,8 @@ flowchart TD
     S4 --> S5 --> S6 --> S7
     S4 ~~~ Streamer
     S6 -.->|"items streamed via ctx,<br/>to files under /out"| Streamer["📡 Result Streamer sidecar"]
-    S7 -->|"response, written to stdout by index.py"| Provider
+    S7 -->|"response, written to stdout by index.py"| FaaS["☁️ OpenFaaS<br/>queue worker"]
+    FaaS -->|"posts the response"| Provider
     Streamer -.->|"relays"| Provider
 
     classDef main fill:#98f0ee,stroke:#076261,stroke-width:1.5px,color:#000000,font-weight:600
@@ -214,7 +232,7 @@ flowchart TD
     classDef group fill:none,stroke:#848d97,stroke-width:1px
     class Bootstrap,S1,S2,S3,S4,S5,S7 main
     class S6 user
-    class Provider,Streamer external
+    class Provider,FaaS,Streamer external
     class Request port
     class Run group
 ```
@@ -232,8 +250,11 @@ For every handler:
 - **Every exception becomes a well-formed response.** A malformed request, a
   handler that raises or calls `sys.exit()`, even a handler module that
   doesn't import (the base image's bootstrap catches that one): Oneprovider
-  gets an exception to record. Only a process that is killed answers nothing.
-  A failed job shows in the task's audit log, under the job's `trace_id`.
+  gets an exception to record. Only a process that is killed answers nothing:
+  Oneprovider then gets an error status from OpenFaaS in place of a response,
+  and fails the whole batch. A failed job shows in the task's audit log, under
+  the job's `trace_id`, unless the log level of the workflow execution drops
+  errors (`critical`, `alert` or `emergency`).
 - **An expected failure reads cleanly.** A `JobException` is reported as its
   message. Any other exception counts as a bug and is reported with its
   traceback.
@@ -242,24 +263,28 @@ For every handler:
   (`/tmp/lambda.out`), which the workflow doesn't show: to report something,
   a handler uses `ctx.logger`.
 - **The batch stays alive while the handler streams.** The SDK sends the first
-  heartbeat, which tells Oneprovider that the batch started, and further ones
-  as items are written to a stream, at most one per tenth of the timeout.
+  heartbeat, and further ones as items are written to a stream; after one gets
+  through, it sends no other for a tenth of the timeout.
 
 What `@per_job` adds:
 
-- **A failed job doesn't fail its batch.** A job that raises becomes an
-  exception entry for that job alone, and the rest of the batch returns its
-  results. A retry of the lane run still processes the whole batch again; see
+- **A failed job doesn't take the other jobs' results with it.** A job that
+  raises becomes an exception entry for that job alone, and the other jobs
+  return their results, which reach their stores. Oneprovider's workflow
+  engine still fails the batch as a whole: none of its items goes on to the
+  next parallel box, and all of them go to the lane run's exception store,
+  which a retry of the lane run processes again; see
   [failures](guides/writing-a-handler.md#failures).
-- **Each completed job counts as progress.** The SDK asks for a heartbeat
+- **Each completed job keeps the batch alive.** The SDK asks for a heartbeat
   after every job.
 - **Results keep the order of the jobs**, also when `max_workers` runs the
   jobs in parallel.
 
 > [!WARNING]
-> **A batch without heartbeats fails.** Oneprovider marks a batch as failed when
-> its last heartbeat is older than `ctx.timeout_seconds`. A batch handler, or a
-> job that works that long without streaming, calls `ctx.heartbeat()` itself;
+> **A batch that goes silent fails.** From the first heartbeat on, Oneprovider
+> fails a batch whose last heartbeat is older than `ctx.timeout_seconds`, at
+> its next periodic check of timeouts. A batch handler, or a job that works
+> that long without streaming, calls `ctx.heartbeat()` itself;
 > see
 > [Keep a long job alive](guides/writing-a-handler.md#keep-a-long-job-alive).
 

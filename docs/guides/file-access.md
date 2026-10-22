@@ -7,13 +7,14 @@ source_modules:
   - automation-examples/lambdas/calculate-checksum-mounted/src/calculate_checksum_mounted/handler.py
   - automation-examples/lambdas/calculate-checksum-rest/src/calculate_checksum_rest/handler.py
   - op-worker/src/modules/automation/task/executor/platforms/openfaas/atm_openfaas_task_executor.erl
-  - op-worker/src/modules/automation/workflow/auth/atm_workflow_execution_auth.erl
+  - op-worker/src/modules/automation/workflow/atm_workflow_execution_handler.erl
+  - op-worker/src/middleware/plugins/automation/atm_workflow_execution_middleware_plugin.erl
   - ctool/src/auth/provider_offline_access.erl
 source_commits:
   onedata-lambda-sdk: a1cea65
   automation-examples: 5db97ec
-  op-worker: 0e0f7f6579
-  ctool: c77f36bf97
+  op-worker: fec9793f15
+  ctool: 66abeef0
 ---
 
 # File access
@@ -39,8 +40,10 @@ An argument of the data type `file` arrives as an `AtmFile`, a dict that
 carries the attributes its entry in the schema requests, and no others. A
 handler that reads `job.args["file"]["type"]` needs `type` among the
 `attributes` of that argument; `fileId` is requested the same way. Every
-attribute a file can carry is a field of `AtmFile` in
+named attribute a file can carry is a field of `AtmFile` in
 [`types.py`](https://github.com/onedata/onedata-lambda-sdk/blob/develop/onedata_lambda_sdk/types.py).
+An extended attribute requested as `xattr.NAME` arrives under that key, which
+`AtmFile` doesn't type.
 
 ## Choose mounted or REST
 
@@ -57,15 +60,26 @@ in every context.
 
 With `readonly` on in the same options, the lambda can only read, whichever way
 it takes: Oneprovider confines the mount's token and the context's
-`access_token` to reading.
+`access_token` to reading. Two changes still get through: the mode of a file
+that the user owns, and, when the user may register files in a space on an
+imported storage, a file's registration over REST.
 
-Either way the lambda acts as the user who scheduled the workflow execution.
-Its token isn't confined to the execution's space: the lambda reaches every
-file that the user can reach through this Oneprovider. The token is valid at
-this Oneprovider alone.
+<!-- FLAG: ATM-63 changes this: the read-only check lets through what needs
+only ownership, and chmod needs nothing more. -->
+<!-- FLAG: ATM-86 changes this: the registration of a file doesn't check the
+read-only constraint. -->
+
+Either way the lambda acts as the user who scheduled the workflow execution,
+or who last resumed it, repeated one of its lane runs, or forced it on.
+Another member of the space may do any of those to an execution that isn't
+theirs, with the privilege to manage the space's executions; `ctx.user_id`
+names the user. The token isn't confined to the execution's space: the lambda
+reaches every file that the user can reach through this Oneprovider. The token
+is valid at this Oneprovider alone.
 
 <sub>source:
-`op-worker/src/modules/automation/workflow/auth/atm_workflow_execution_auth.erl`,
+`op-worker/src/modules/automation/workflow/atm_workflow_execution_handler.erl`,
+`op-worker/src/middleware/plugins/automation/atm_workflow_execution_middleware_plugin.erl#authorize`,
 `ctool/src/auth/provider_offline_access.erl#build_token_caveats`</sub>
 
 ## Read files under the mount
@@ -104,7 +118,8 @@ xattr.xattr(path).set("checksum.sha256", value.encode())
 `xattr` is a third-party package: add it with `uv add xattr`, run in the
 lambda's directory.
 
-Under the mount's root is a directory for each space, named after the space.
+Under the mount's root is one directory, the execution's space, named after
+the space.
 Writing works on the mount too: the
 [download lambda](https://github.com/onedata/automation-examples/blob/develop/lambdas/download-file-mounted/src/download_file_mounted/handler.py)
 creates its files under the mount's root.
@@ -120,9 +135,8 @@ The whole handler:
 <sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/job.py#JobContext`</sub>
 
 With `mountOneclient` off, the handler calls Oneprovider's
-[REST API](https://onedata.org/api/latest/oneprovider), by hand or through
-Onedata's Python client for it. By hand, it takes two fields of the context,
-`oneprovider_domain` and `access_token`:
+[REST API](https://onedata.org/api/latest/oneprovider) with two fields of the
+context, `oneprovider_domain` and `access_token`.
 
 ```python
 import os
@@ -180,19 +194,6 @@ It goes into a `try`, like the one in `read_content`.
 
 The whole handler, which reads the content in chunks:
 [the REST checksum lambda](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-rest/src/calculate_checksum_rest/handler.py).
-
-The client,
-[`onedatafilerestclient`](https://pypi.org/project/onedatafilerestclient/),
-is added like any other dependency, and takes Onezone's domain and the token:
-
-```python
-from onedatafilerestclient import OnedataFileRESTClient
-
-client = OnedataFileRESTClient(ctx.onezone_domain, ctx.access_token)
-```
-
-Its methods are in
-[its README](https://github.com/onedata/onedatafilerestclient/blob/develop/README.md).
 
 ## What you get
 

@@ -7,9 +7,11 @@ source_modules:
   - onedata-lambda-sdk/onedata_lambda_sdk/perjob.py
   - lambda-base/index.py
   - lambda-base/slim/Dockerfile
+  - op-worker/src/workflow_engine/execution_state/workflow_jobs.erl
 source_commits:
   onedata-lambda-sdk: 49b1b0a
   lambda-base: 7b36529
+  op-worker: fec9793f15
 ---
 
 # Runtime and lifecycle
@@ -218,9 +220,9 @@ runs out.
   one gets through, since a heartbeat that didn't arrive is the one worth
   repeating. With Oneprovider out of reach, each call then waits up to 10 s for
   its request.
-- **The POST verifies Oneprovider's certificate** only when
-  `VERIFY_SSL_CERTIFICATES` is `true`, which Oneprovider sets with the other
-  variables.
+- **The POST verifies Oneprovider's certificate** unless
+  `VERIFY_SSL_CERTIFICATES` is `false`. Oneprovider sets the variable with the
+  others, to `false` when its administrator turned the verification off.
 
 A lock guards the time of the last delivered heartbeat, because the workers of
 a parallel `@per_job` handler call the sender at once. The POST runs outside
@@ -242,8 +244,10 @@ The function it returns runs the `precondition` once, then the jobs, one after
 another or on a thread pool of `max_workers` threads. It puts each result at
 its job's position, whichever job finishes first, and asks for a heartbeat
 after each job. `_run_one` turns what a job raises into an exception at that
-position, which is why a job under `@per_job` can't fail its batch, and a
-batch handler that raises does.
+position, which is why the response of a `@per_job` handler keeps the other
+jobs' results when one job raises, and that of a batch handler that raises
+keeps none. Oneprovider fails the batch either way; see
+[What the SDK guarantees](../_overview.md#what-the-sdk-guarantees).
 
 ## The stream flusher (steps 5 to 7)
 
@@ -361,9 +365,11 @@ Whatever fails once the redirect is in place leaves `run()` as a response:
 - **`JobException` gives a message, anything else a traceback.** The split is
   made in two places, per job in `_run_one` of `perjob.py` and per batch in
   `run()`. They change together.
-- **Both catch `BaseException`**, so that a handler that calls `sys.exit()`
-  still gets Oneprovider an answer. `KeyboardInterrupt` passes: in a local run
-  it stops the run.
+- **Both catch `BaseException`**, so that `sys.exit()` in a handler ends like
+  any other exception: under `@per_job` it fails only its job. Without the
+  catch the image would still answer, since the bootstrap catches
+  `BaseException` around `run()`, but for the whole batch. `KeyboardInterrupt`
+  passes: in a local run it stops the run.
 
 ## Dev mode and debug mode
 

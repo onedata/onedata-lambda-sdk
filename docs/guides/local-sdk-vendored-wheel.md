@@ -55,6 +55,11 @@ cp dist/onedata_lambda_sdk-*.whl /path/to/my-lambda/vendor/
 `dist/` is emptied first, because `uv build` leaves the wheels of earlier
 versions there, and the copy would take them along.
 
+Add `vendor/` to the lambda repository's `.gitignore`: the wheel is for local
+development and is never committed. The image build still sees it, because
+Docker takes what to leave out of the build context from `.dockerignore`, not
+from `.gitignore`.
+
 In the lambda's `pyproject.toml`, point uv at the file, whose name carries the
 SDK's version, and leave `dependencies` as it is:
 
@@ -71,6 +76,10 @@ uv sync
 `uv.lock` now names the wheel's path as the source of `onedata-lambda-sdk`,
 and the image builds with it, as in
 [step 7 of Single-lambda repo](single-lambda-repo.md#7-build-the-image).
+
+Leave these changes of `pyproject.toml` and `uv.lock` out of your commits, as
+the wheel is: they name a file that git ignores, so a fresh clone fails
+`uv sync`. [Step 3](#3-switch-back-to-the-released-sdk) reverts them.
 
 The run of that step is in dev mode, which turns off the redirect, the wait
 for a mount and the heartbeat. To see a change of one of those at work, push
