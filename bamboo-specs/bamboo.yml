@@ -1,0 +1,98 @@
+---
+version: 2
+plan:
+  key: AUT-SDK
+plan-permissions:
+  - groups:
+      - plggveildev
+    permissions:
+      - view
+      - edit
+      - build
+      - clone
+      - view-configuration
+  - users:
+      - plgwallko
+    permissions:
+      - view
+      - edit
+      - build
+      - clone
+      - admin
+      - view-configuration
+---
+version: 2
+plan:
+  project-key: AUT
+  key: SDK
+  name: onedata-lambda-sdk
+repositories:
+  - onedata-lambda-sdk:
+      scope: global
+branches:
+  create: for-new-branch
+  delete:
+    after-deleted-days: 7
+    after-inactive-days: 30
+  link-to-jira: true
+
+stages:
+  - Checks:
+      manual: false
+      final: false
+      jobs:
+        - Lint
+        - Test
+        - Build
+
+Lint:
+  key: LINT
+  other:
+    clean-working-dir: true
+  tasks:
+    - checkout: &checkout
+        force-clean-build: false
+        description: Checkout Default Repository
+    - script:
+        interpreter: BINSH_OR_CMDEXE
+        scripts:
+          # -k runs every check, so the first failure doesn't hide the others.
+          - make -k lint
+        description: Format check, static analysis, type check
+  # The agents of automation-examples' plan, where uv is known to work. No job
+  # here uses Docker.
+  requirements: &requirements
+    - system.docker.executable
+    - onedata
+
+Test:
+  key: TEST
+  other:
+    clean-working-dir: true
+  tasks:
+    - checkout: *checkout
+    - script:
+        interpreter: BINSH_OR_CMDEXE
+        scripts:
+          - make test
+        description: Run tests
+  final-tasks:
+    - test-parser:
+        type: junit
+        ignore-time: "false"
+        test-results: onedata-lambda-sdk-tests-results.xml
+        description: Parse test results
+  requirements: *requirements
+
+Build:
+  key: BUILD
+  other:
+    clean-working-dir: true
+  tasks:
+    - checkout: *checkout
+    - script:
+        interpreter: BINSH_OR_CMDEXE
+        scripts:
+          - make build
+        description: Build the sdist and the wheel
+  requirements: *requirements
