@@ -70,7 +70,9 @@ class JobContext[C]:
     config
         The task's configuration: the values of the lambda's config parameters.
     user_id
-        Id of the user who scheduled the workflow execution.
+        Id of the user whose rights the job has: the one who scheduled the workflow
+        execution, or who last resumed it, repeated one of its lane runs, or forced it to
+        continue.
     space_id
         Id of the space in context of which the workflow is executed.
     workflow_execution_id
