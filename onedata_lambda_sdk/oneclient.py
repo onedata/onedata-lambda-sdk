@@ -1,11 +1,6 @@
-"""
-Helpers for lambdas that read files through a mounted Oneclient.
+"""The paths of files under the Oneclient mount, for lambdas that read files through it.
 
-The mount point is a deployment fact: the platform mounts Oneclient at
-`ONECLIENT_MOUNT_POINT` -- the same variable the runtime waits on before handing a batch
-to a mounted lambda (see `runtime._await_oneclient_mount`). Reading it here, in one place,
-together with Oneclient's id-based path convention, keeps every mounted lambda agreeing
-with the runtime instead of hardcoding a path that can silently drift.
+The mount point is `ONECLIENT_MOUNT_POINT`, the variable that the runtime waits on.
 """
 
 __author__ = "Bartosz Walkowicz"

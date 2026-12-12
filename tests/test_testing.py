@@ -39,8 +39,61 @@ def test_recorded_context_captures_heartbeats_streams_logs() -> None:
 
     assert rc.heartbeats == 2
     assert rc.streams["stats"] == [{"a": 1}]
-    assert rc.logs["logs"] == [{"severity": "info", "content": "hi"}]
+    assert rc.logs["logs"] == [{"severity": "info", "content": {"description": "hi"}}]
     assert ctx.config == {"k": "v"}
+
+
+def test_run_local_returns_the_response_as_it_is_sent(tmp_path: Path) -> None:
+    @per_job
+    def handle(job: Job[Any], ctx: JobContext[Any]) -> Any:
+        return {"pair": (job.args["x"], 2)}
+
+    result = run_local(handle, build_request([{"x": 1}]), out_dir=tmp_path)
+
+    assert result.envelope == {"resultsBatch": [{"pair": [1, 2]}]}  # a tuple is a list on the wire
+
+
+def test_run_local_answers_as_the_image_does_for_a_result_json_cannot_hold(tmp_path: Path) -> None:
+    @per_job
+    def handle(job: Job[Any], ctx: JobContext[Any]) -> Any:
+        return {"content": b"bytes"}
+
+    result = run_local(handle, build_request([{"x": 1}]), out_dir=tmp_path)
+
+    assert "is not JSON serializable" in result.envelope["exception"]
+
+
+def test_run_local_answers_as_the_image_does_for_a_result_that_is_not_a_number(
+    tmp_path: Path,
+) -> None:
+    @per_job
+    def handle(job: Job[Any], ctx: JobContext[Any]) -> Any:
+        return {"ratio": float("nan")}
+
+    result = run_local(handle, build_request([{"x": 1}]), out_dir=tmp_path)
+
+    assert "not JSON compliant" in result.envelope["exception"]
+
+
+def test_recorded_context_refuses_one_name_for_a_logger_and_a_result_stream() -> None:
+    # As the runtime does: a handler that passes here must not fail there.
+    ctx = build_job_context().context
+    ctx.logger("logs")
+    ctx.result_streamer("stats")
+
+    with pytest.raises(ValueError, match="'logs' is already open as a logger"):
+        ctx.result_streamer("logs")
+    with pytest.raises(ValueError, match="'stats' is already open as a result stream"):
+        ctx.logger("stats")
+
+
+def test_recorded_context_refuses_a_stream_reopened_in_the_other_mode() -> None:
+    # As the runtime does: a handler that passes here must not fail there.
+    ctx = build_job_context().context
+    ctx.result_streamer("stats", buffered=False)
+
+    with pytest.raises(ValueError, match="'stats' is already open as unbuffered"):
+        ctx.result_streamer("stats")
 
 
 def test_recording_logger_captures_all_levels_unfiltered() -> None:
@@ -52,8 +105,8 @@ def test_recording_logger_captures_all_levels_unfiltered() -> None:
     log.error("e")
 
     assert rc.logs["logs"] == [
-        {"severity": "debug", "content": "d"},
-        {"severity": "error", "content": "e"},
+        {"severity": "debug", "content": {"description": "d"}},
+        {"severity": "error", "content": {"description": "e"}},
     ]
 
 
@@ -81,6 +134,11 @@ def test_build_request_injects_meta_trace_ids() -> None:
     ]
     assert request["ctx"]["config"] == {"c": 1}
     assert request["ctx"]["logLevel"] == "info"
+
+
+def test_config_defaults_to_an_empty_object_as_oneprovider_sends() -> None:
+    assert build_request([{"x": 1}])["ctx"]["config"] == {}
+    assert build_job_context().context.config == {}
 
 
 def test_run_local_unsets_dev_mode_when_absent_before(

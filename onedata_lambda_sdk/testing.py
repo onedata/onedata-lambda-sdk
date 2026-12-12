@@ -1,35 +1,7 @@
-"""
-Helpers for unit-testing lambda handlers without Docker, network, or the runtime.
+"""Helpers for testing lambda handlers without Docker, a network, or a deployment.
 
-Build a synthetic context and jobs, call your handler directly, then assert on both its
-return value and its side effects -- heartbeats, logs and streamed items, captured in
-memory per name:
-
-    from onedata_lambda_sdk.testing import build_job_context, build_jobs
-
-    rc = build_job_context(config={"threshold": 5})
-    results = handle(build_jobs([{"x": 1}, {"x": 2}]), rc.context)
-
-    assert results == [...]
-    assert rc.heartbeats == 2
-    assert rc.streams["stats"] == [...]
-    assert rc.logs["logs"] == [{"severity": "info", "content": "..."}]
-
-Works for batch handlers and for `@per_job` handlers alike -- a decorated
-per-job handler already has the batch signature. To test the per-job function in
-isolation, call it with a single `build_jobs([...])[0]` and `rc.context`.
-
-For an end-to-end check through the *real* runtime, use `run_local`:
-
-    from onedata_lambda_sdk.testing import build_request, run_local
-
-    result = run_local(handle, build_request([{"x": 1}], config={"k": "v"}), out_dir=tmp_path)
-    assert result.envelope == {"resultsBatch": [...]}
-    assert result.streams["stats"] == [...]
-
-It drives `run(handler, raw)` in dev mode and returns the response envelope plus the items
-each `/out/<stream>` received -- exercising the seam the unit helpers skip (wire parsing,
-`JobContext` construction, the buffered flusher writing files, envelope assembly).
+`build_job_context` and `build_jobs` let a test call a handler directly and record what it
+streams and logs. `run_local` drives the handler through the real `run()`.
 """
 
 __author__ = "Bartosz Walkowicz"
@@ -39,6 +11,7 @@ __license__ = "This software is released under the MIT license cited in LICENSE.
 import contextlib
 import json
 import os
+import traceback
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any
@@ -47,7 +20,13 @@ from ._wire import AtmJobBatchRequestCtx
 from .job import Job, JobContext
 from .logging import Logger
 from .runtime import ENV_DEV_MODE, run
-from .streaming import ResultStreamer
+from .streaming import (
+    KIND_LOGGER,
+    KIND_RESULT_STREAM,
+    ResultStreamer,
+    require_mode,
+    require_one_kind,
+)
 from .types import AtmObject, LogLevel
 
 
@@ -71,8 +50,11 @@ class _RecordingStreamer(ResultStreamer[Any]):
 
     # Deliberately bypasses ResultStreamer.__init__ (no flusher/heartbeat/out_dir needed):
     # both public methods are overridden to append to the sink, so no inherited code runs.
-    def __init__(self, result_name: str, sink: list[Any]) -> None:
+    def __init__(self, result_name: str, sink: list[Any], *, buffered: bool) -> None:
         self.result_name = result_name
+        # Recorded only so that reopening a stream in the other mode fails as it does in
+        # the runtime; the sink gets every item at once either way.
+        self.buffered = buffered
         self._sink = sink
 
     def stream_item(self, item: Any) -> None:
@@ -117,10 +99,11 @@ class RecordedContext:
     @property
     def heartbeats(self) -> int:
         """
-        How many times the handler called `ctx.heartbeat()` explicitly.
+        How many times `ctx.heartbeat()` was called: by the handler, and by `@per_job`
+        after each job.
 
         Unlike the real runtime, the recording streamers/loggers do not emit heartbeats,
-        so this counts only direct `ctx.heartbeat()` calls.
+        so a write to a stream adds nothing here.
         """
         return self._heartbeats.value
 
@@ -132,7 +115,7 @@ def build_jobs(args_batch: list[Any]) -> list[Job[Any]]:
 
 def build_job_context(
     *,
-    config: Any = None,
+    config: Any | None = None,
     log_level: LogLevel = "info",
     user_id: str = "test-user",
     space_id: str = "test-space",
@@ -149,10 +132,15 @@ def build_job_context(
     Returns a `RecordedContext` exposing the context (`.context`) plus the captured
     `.logs`, `.streams` and `.heartbeats`.
 
+    Without `config`, the context's config is an empty dict: Oneprovider sends an empty
+    object for a lambda without config parameters, never null.
+
     Note: captured logs are *not* level-filtered -- `log_level` is stored on the context,
     but the recording logger keeps every entry, so a test sees all emitted logs. To
     exercise real level filtering, go through `run_local`.
     """
+    if config is None:
+        config = {}
     logs: dict[str, list[AtmObject]] = {}
     streams: dict[str, list[Any]] = {}
     heartbeats = _Counter()
@@ -160,18 +148,21 @@ def build_job_context(
     def heartbeat() -> None:
         heartbeats.increment()
 
+    # As the runtime does: one name is a result stream or a logger, in one mode.
     streamers: dict[str, _RecordingStreamer] = {}
-
-    def result_streamer_factory(name: str, *, buffered: bool = True) -> ResultStreamer[Any]:
-        streamer = streamers.get(name)
-        if streamer is None:
-            streamer = _RecordingStreamer(name, streams.setdefault(name, []))
-            streamers[name] = streamer
-        return streamer
-
     loggers: dict[str, _RecordingLogger] = {}
 
+    def result_streamer_factory(name: str, *, buffered: bool = True) -> ResultStreamer[Any]:
+        require_one_kind(name, loggers, other=KIND_LOGGER, requested=KIND_RESULT_STREAM)
+        streamer = streamers.get(name)
+        if streamer is None:
+            streamer = _RecordingStreamer(name, streams.setdefault(name, []), buffered=buffered)
+            streamers[name] = streamer
+        require_mode(streamer, buffered=buffered)
+        return streamer
+
     def logger_factory(name: str) -> Logger:
+        require_one_kind(name, streamers, other=KIND_RESULT_STREAM, requested=KIND_LOGGER)
         logger = loggers.get(name)
         if logger is None:
             logger = _RecordingLogger(name, logs.setdefault(name, []))
@@ -220,7 +211,8 @@ def build_job_context(
 class LocalRunResult:
     """The outcome of `run_local`: the response envelope plus captured stream contents."""
 
-    # The dict `run()` returned -- `{"resultsBatch": [...]}` or `{"exception": ...}`.
+    # The response as it is sent, through JSON -- `{"resultsBatch": [...]}` or
+    # `{"exception": ...}`.
     envelope: dict[str, Any]
     # Items written to each `/out/<name>` stream during the run (parsed JSON lines), by name.
     streams: dict[str, list[Any]]
@@ -229,7 +221,7 @@ class LocalRunResult:
 def build_request(
     args_batch: list[Any],
     *,
-    config: Any = None,
+    config: Any | None = None,
     log_level: LogLevel = "info",
     user_id: str = "test-user",
     space_id: str = "test-space",
@@ -247,7 +239,11 @@ def build_request(
     The integration-layer counterpart to `build_jobs`/`build_job_context`: pass the result to
     `run_local` (or `json.dumps` it and call `run` yourself). Each item of `args_batch` is one
     job's arguments; the `__meta` envelope the framework adds on the wire is injected here.
+    Without `config`, the request carries an empty object, as Oneprovider's does for a lambda
+    without config parameters.
     """
+    if config is None:
+        config = {}
     return {
         "ctx": {
             "userId": user_id,
@@ -289,7 +285,20 @@ def run_local(
     raw = request if isinstance(request, str) else json.dumps(request)
     with _dev_mode():
         envelope = run(handler, raw, out_dir=os.fspath(out_dir))
-    return LocalRunResult(envelope=dict(envelope), streams=_read_streams(out_dir))
+    return LocalRunResult(envelope=_as_sent(envelope), streams=_read_streams(out_dir))
+
+
+def _as_sent(envelope: Any) -> dict[str, Any]:
+    """
+    The response as Oneprovider gets it: through JSON, the way the image's bootstrap
+    writes it. A result that JSON can't hold becomes the exception that the bootstrap
+    answers with, so a test sees what the image would send; a tuple comes back a list.
+    """
+    try:
+        sent: dict[str, Any] = json.loads(json.dumps(envelope, allow_nan=False))
+    except Exception:
+        return {"exception": traceback.format_exc()}
+    return sent
 
 
 @contextlib.contextmanager

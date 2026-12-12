@@ -1,10 +1,6 @@
-"""
-Audit logging for lambdas: `Logger`.
+"""Audit logging for lambdas: `Logger`, which writes entries with a severity to a stream.
 
-A thin layer over a result stream that tags each entry with a severity and drops entries
-below the configured level. Vended by `JobContext.logger(name)`; the runtime builds it
-on the lambda's chosen log stream with the batch's `log_level` and wires it to the shared
-streaming machinery (so it inherits the streamer's thread-safety).
+It drops the entries below the batch's log level.
 """
 
 __author__ = "Bartosz Walkowicz"
@@ -32,6 +28,11 @@ LOG_LEVELS: Final[dict[str, int]] = {
 }
 
 DEFAULT_LOG_LEVEL: Final[str] = "info"
+
+# The key under which `Logger.log` puts content that isn't an object. The audit logs of a
+# task and of a workflow accept only an object as an entry's content, and Oneprovider's own
+# entries carry their text under this key.
+DESCRIPTION_KEY: Final[str] = "description"
 
 
 def normalize_severity(severity: str) -> str:
@@ -72,6 +73,15 @@ class Logger(ResultStreamer[AtmObject]):
             return DEFAULT_LOG_LEVEL
 
     def log(self, severity: str, content: Any) -> None:
+        """
+        Append one `{severity, content}` entry.
+
+        Content that isn't a dict, such as a string, is wrapped as `{"description": content}`:
+        Oneprovider rejects an entry whose content isn't an object when it goes to the audit
+        log of a task or of a workflow, and the rejection stops the task.
+        """
+        if not isinstance(content, dict):
+            content = {DESCRIPTION_KEY: content}
         self.stream_item({"severity": severity, "content": content})
 
     def debug(self, content: Any) -> None:

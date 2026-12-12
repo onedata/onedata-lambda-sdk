@@ -6,12 +6,14 @@ __license__ = "This software is released under the MIT license cited in LICENSE.
 
 import json
 import threading
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from onedata_lambda_sdk import streaming
+from onedata_lambda_sdk import JobException, streaming
 from onedata_lambda_sdk.streaming import ResultStreamer, StreamFlusher
 
 
@@ -20,6 +22,13 @@ def _read(tmp_path: Path, name: str) -> list[Any]:
     if not path.exists():
         return []
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+def _wait_until(condition: Callable[[], bool], timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, "the flusher thread did not get there in time"
+        time.sleep(0.005)
 
 
 def _idle_flusher(tmp_path: Path) -> StreamFlusher:
@@ -75,6 +84,55 @@ def test_empty_items_are_a_noop(tmp_path: Path) -> None:
     assert not (tmp_path / "out").exists()
 
 
+def test_unserializable_item_leaves_no_torn_line(tmp_path: Path) -> None:
+    streamer = ResultStreamer[Any](
+        result_name="out",
+        buffered=False,
+        flusher=_idle_flusher(tmp_path),
+        heartbeat=lambda: None,
+        out_dir=str(tmp_path),
+    )
+    with pytest.raises(TypeError):
+        streamer.stream_items([{"a": 1}, {"b": {2}}])  # a set is not JSON
+    streamer.stream_item({"c": 3})
+
+    # Nothing of the failed call reached the file, so the next item starts a clean line.
+    assert _read(tmp_path, "out") == [{"c": 3}]
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_value_that_json_has_no_number_for_is_refused(tmp_path: Path, value: float) -> None:
+    streamer = ResultStreamer[Any](
+        result_name="out",
+        buffered=False,
+        flusher=_idle_flusher(tmp_path),
+        heartbeat=lambda: None,
+        out_dir=str(tmp_path),
+    )
+    with pytest.raises(ValueError, match="not JSON compliant"):
+        streamer.stream_item({"value": value})
+
+    # `json.dumps` would write it as `NaN` or `Infinity`, a line that isn't JSON.
+    assert not (tmp_path / "out").exists()
+
+
+def test_missing_stream_directory_is_reported_in_words(tmp_path: Path) -> None:
+    missing = tmp_path / "out"
+    streamer = ResultStreamer[Any](
+        result_name="stats",
+        buffered=False,
+        flusher=_idle_flusher(tmp_path),
+        heartbeat=lambda: None,
+        out_dir=str(missing),
+    )
+
+    with pytest.raises(JobException, match="the directory .*out doesn't exist") as raised:
+        streamer.stream_item({"a": 1})
+
+    assert "'stats'" in str(raised.value)
+    assert "filePipe" in str(raised.value)
+
+
 # --- StreamFlusher (buffered path) ---------------------------------------------------
 
 
@@ -118,6 +176,47 @@ def test_stop_drains_remaining_items(tmp_path: Path) -> None:
     flusher.stop()  # joins the thread, then drains
 
     assert _read(tmp_path, "s") == [{"x": 1}]
+
+
+def test_failed_flush_spares_the_other_streams_and_the_thread(tmp_path: Path) -> None:
+    beats: list[int] = []
+    flusher = StreamFlusher(heartbeat=lambda: beats.append(1), out_dir=str(tmp_path), interval=0.01)
+    flusher.enqueue("bad", {"x": {1}})  # a set is not JSON
+    flusher.enqueue("good", 1)
+    _wait_until(lambda: _read(tmp_path, "good") == [1])
+
+    # The thread outlived the failure: a later item is flushed without a `stop`.
+    flusher.enqueue("good", 2)
+    _wait_until(lambda: _read(tmp_path, "good") == [1, 2])
+    assert len(beats) == 2
+
+    with pytest.raises(TypeError):
+        flusher.stop()
+    assert _read(tmp_path, "bad") == []
+
+
+def test_flush_that_wrote_nothing_does_not_heartbeat(tmp_path: Path) -> None:
+    beats: list[int] = []
+    flusher = StreamFlusher(heartbeat=lambda: beats.append(1), out_dir=str(tmp_path), interval=3600)
+    flusher.enqueue("bad", {1})
+
+    flusher._flush_once()
+
+    assert beats == []
+    with pytest.raises(TypeError):
+        flusher.stop()
+
+
+def test_stop_raises_the_first_failure_after_draining(tmp_path: Path) -> None:
+    flusher = StreamFlusher(heartbeat=lambda: None, out_dir=str(tmp_path), interval=3600)
+    flusher.enqueue("bad", {1})
+    flusher._flush_once()
+    flusher.enqueue("good", 1)
+
+    with pytest.raises(TypeError):
+        flusher.stop()
+
+    assert _read(tmp_path, "good") == [1]  # drained before the failure was raised
 
 
 def test_stop_on_idle_flusher_is_a_noop(tmp_path: Path) -> None:

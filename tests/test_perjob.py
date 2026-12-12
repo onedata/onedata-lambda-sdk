@@ -4,6 +4,7 @@ __author__ = "Bartosz Walkowicz"
 __copyright__ = "Copyright (C) 2026 Onedata (onedata.org)"
 __license__ = "This software is released under the MIT license cited in LICENSE.txt"
 
+import sys
 import time
 from typing import Any
 
@@ -98,6 +99,22 @@ def test_unexpected_exception_becomes_traceback_atm_exception() -> None:
     exc = results[0]["exception"]
     assert "Traceback" in exc
     assert "ValueError: boom" in exc
+
+
+@pytest.mark.parametrize("max_workers", [1, 4])
+def test_job_calling_sys_exit_fails_only_itself(max_workers: int) -> None:
+    @per_job(max_workers=max_workers)
+    def handle(job: Job[Any], ctx: JobContext[Any]) -> Any:
+        if job.args["x"] == 2:
+            sys.exit(3)
+        return job.args["x"]
+
+    rc = build_job_context()
+    results = handle(build_jobs([{"x": 1}, {"x": 2}, {"x": 3}]), rc.context)
+
+    assert results[0] == 1
+    assert results[2] == 3
+    assert "SystemExit: 3" in results[1]["exception"]
 
 
 def test_precondition_runs_once_before_any_job() -> None:

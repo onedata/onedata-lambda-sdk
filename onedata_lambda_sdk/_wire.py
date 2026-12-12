@@ -1,11 +1,6 @@
-"""
-Internal wire types: the raw JSON shapes exchanged between Oneprovider and a lambda.
+"""The raw JSON shapes of a job batch's request and response, as Oneprovider sends them.
 
-These model the OpenFaaS job-batch request/response protocol verbatim (camelCase, as
-sent on the wire). They are an implementation detail parsed by `run()` and are NOT
-part of the public handler API -- handlers work with `Job` / `JobContext`
-instead (see `job`). The full request context remains reachable as an escape hatch
-via `JobContext.raw`.
+Internal: `run()` parses them, and a handler gets `Job` and `JobContext` instead.
 """
 
 __author__ = "Bartosz Walkowicz"

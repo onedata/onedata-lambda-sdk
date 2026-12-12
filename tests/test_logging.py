@@ -72,6 +72,19 @@ def test_log_entry_shape(tmp_path: Path) -> None:
     assert _read(tmp_path) == [{"severity": "info", "content": {"k": "v"}}]
 
 
+def test_content_that_is_not_an_object_is_wrapped_as_a_description(tmp_path: Path) -> None:
+    log = _logger(tmp_path, "debug")
+    log.info("text")
+    log.warning(["a", "b"])
+    log.error(None)
+
+    assert _read(tmp_path) == [
+        {"severity": "info", "content": {"description": "text"}},
+        {"severity": "warning", "content": {"description": ["a", "b"]}},
+        {"severity": "error", "content": {"description": None}},
+    ]
+
+
 def test_unknown_severity_normalized_for_filtering_but_kept_verbatim(tmp_path: Path) -> None:
     # An unknown severity counts as DEFAULT_LOG_LEVEL (info) for the threshold check, but the
     # entry is stored with its original severity untouched.

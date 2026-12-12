@@ -3,157 +3,197 @@ audience: integrator
 source_modules:
   - onedata-lambda-sdk/onedata_lambda_sdk/testing.py
   - onedata-lambda-sdk/onedata_lambda_sdk/job.py
+  - onedata-lambda-sdk/onedata_lambda_sdk/perjob.py
   - onedata-lambda-sdk/onedata_lambda_sdk/runtime.py
 source_commits:
-  onedata-lambda-sdk: cf25bcd
+  onedata-lambda-sdk: fafbea3
 ---
 
 # Testing a lambda
 
-The SDK ships test helpers so you can verify a handler with plain `pytest`
-without Docker or a running provider. There are two layers: **unit** tests that
-call your handler directly against an in-memory context, and **integration**
-tests that drive the *real* runtime end-to-end. Most lambdas want both.
+A handler is tested with plain `pytest`, without Docker and without Oneprovider.
+The SDK's helpers give two kinds of test. A unit test calls the handler with a
+context that records what the handler does. A test through the runtime sends a
+request the way Oneprovider would.
 
 ## When to use this
 
-- You want fast feedback on handler logic while developing.
-- You need to assert on side effects — heartbeats, log entries, streamed items.
-- You want one end-to-end check that the lambda works through the real `run()`.
-- You are setting up CI for a lambda.
+- You want feedback on the handler's logic within seconds.
+- A test should see the side effects: log entries, streamed items, heartbeats.
+- One test should prove that the lambda answers a whole request.
 
-> [!NOTE]
-> **Prerequisites.** The [handler model](writing-a-handler.md), especially the
-> [failure semantics](writing-a-handler.md#failures). Tools: `pytest`. Configure
-> `addopts = "--import-mode=importlib"` in your pytest config — lambdas reuse
-> test basenames (`test_handler.py`), which the default import mode collides on.
+## Prerequisites
 
-## The two layers
+A lambda project, as in [Single-lambda repo](single-lambda-repo.md), with
+`pytest` among its development dependencies: `uv add --dev pytest`. The tests
+go into `tests/`. `uv run pytest` runs them.
 
-The helpers live in `onedata_lambda_sdk.testing` (a submodule, not exported
-from the package root). Each layer targets a different seam:
+A repo with several lambdas needs one more setting for pytest; see
+[step 2 of the workspace guide](shared-code-uv-workspace.md#2-add-the-workspaces-root).
 
-| Layer | Helper | Exercises | Skips |
-|-------|--------|-----------|-------|
-| **Unit** | `build_job_context`, `build_jobs` | your handler logic, recorded side effects | wire parsing, the flusher, level filtering |
-| **Integration** | `build_request`, `run_local` | the real `run()` end-to-end | Docker, Oneclient mount-wait, heartbeat HTTP delivery |
+## The two kinds of test
+
+<sub>source: `onedata-lambda-sdk/onedata_lambda_sdk/testing.py#run_local`</sub>
+
+The helpers are in `onedata_lambda_sdk.testing`:
+
+| Test | Helpers | Runs | Leaves out |
+|---|---|---|---|
+| unit | `build_jobs`, `build_job_context` | the handler, with services that record | the parsing of the request, the stream files, the filtering of log entries by level |
+| through the runtime | `build_request`, `run_local` | all of that, in the SDK's `run()` | Docker, the redirect of output, the wait for a mount, the delivery of heartbeats |
+
+The examples test this handler. It counts the characters of a text, logs the
+text, and streams a measurement:
+
+```python
+from onedata_lambda_sdk import Job, JobContext, JobException, TimeSeriesMeasurementBuilder, per_job
+
+class Characters(TimeSeriesMeasurementBuilder, ts_name="characters", unit=None):
+    pass
+
+def count(job: Job[dict], ctx: JobContext[dict]) -> dict:
+    text = job.args["text"]
+    if not text:
+        raise JobException("Empty text")
+    ctx.logger("logs").info(f"Counting {text!r}")
+    ctx.result_streamer("stats").stream_item(Characters.build(value=len(text)))
+    return {"length": len(text)}
+
+handle = per_job(count)
+```
+
+`handle = per_job(count)` does what `@per_job` on the function would, and
+leaves the function of one job under a name of its own, for a test to call.
 
 ## Unit-test the handler
 
-Build a synthetic context and jobs, call the handler, and assert on both its
-return value and its recorded side effects, as in the
-[checksum unit tests](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/tests/test_handler.py):
+<sub>source:
+`onedata-lambda-sdk/onedata_lambda_sdk/testing.py#build_job_context`</sub>
 
 ```python
 from onedata_lambda_sdk.testing import build_job_context, build_jobs
 
-def test_processes_each_job():
-    rc = build_job_context(config={"algorithm": "sha256"})
-    results = handle(build_jobs([{"x": 1}, {"x": 2}]), rc.context)
+from my_lambda.handler import count, handle
 
-    assert results == [{"result": ...}, {"result": ...}]
-    assert rc.streams["stats"] == [...]
-    assert rc.logs["logs"] == [{"severity": "info", "content": "..."}]
+def test_counts_characters() -> None:
+    rc = build_job_context()
+    results = handle(build_jobs([{"text": "abc"}, {"text": "Onedata"}]), rc.context)
+
+    assert results == [{"length": 3}, {"length": 7}]
+    assert [m["value"] for m in rc.streams["stats"]] == [3, 7]
+    assert rc.logs["logs"][0] == {
+        "severity": "info",
+        "content": {"description": "Counting 'abc'"},
+    }
+    assert rc.heartbeats == 2
+
+def test_one_job() -> None:
+    rc = build_job_context()
+    [job] = build_jobs([{"text": "abc"}])
+
+    assert count(job, rc.context) == {"length": 3}
 ```
 
-`build_jobs` wraps a list of argument objects into `Job`s with synthetic trace
-ids. `build_job_context` returns a `RecordedContext` whose services record into
-memory; assert on:
+`build_jobs` wraps the arguments into jobs. `build_job_context` returns the
+context to pass, as `rc.context`, next to what its services recorded:
+`rc.streams` and `rc.logs` by stream name, and `rc.heartbeats`. A handler
+under `@per_job` is called with the whole list of jobs, as the runtime calls
+it.
 
-- **`rc.context`** — the real `JobContext` to pass to your handler.
-- **`rc.streams[name]`** — items sent to each result/measurement stream.
-- **`rc.logs[name]`** — log entries emitted to each log stream.
-- **`rc.heartbeats`** — count of `heartbeat()` calls.
-
-> [!TIP]
-> **Source:** `onedata-lambda-sdk/onedata_lambda_sdk/testing.py#build_job_context`,
-> `#build_jobs`, and `#RecordedContext`.
-
-This works for batch and `@per_job` handlers alike. A `@per_job` handler already
-has the batch signature once decorated, so pass it the whole batch:
-`handle(build_jobs([...]), rc.context)`. To exercise a single job in isolation,
-call the *undecorated* per-job function (the one you wrote before `@per_job`
-wrapped it) with one job and the context: `process_one(build_jobs([{...}])[0], rc.context)`.
+The measurements are compared by their `value`, because a measurement's
+`timestamp` is the moment it was built.
 
 > [!NOTE]
-> `rc.heartbeats` counts `ctx.heartbeat()` calls, including the one `@per_job`
-> issues per completed job — but **not** the heartbeats the real runtime emits
-> when it flushes buffered streams (there is no real flusher under a unit test).
-> Likewise, captured logs are **not** level-filtered: the recording logger keeps
-> every entry regardless of `log_level`. To assert on flush-driven heartbeats or
-> real level filtering, use an integration test.
+> **`rc.heartbeats` counts only the calls of `ctx.heartbeat()`**, the one
+> after each job of a `@per_job` handler included. The heartbeats that a
+> written stream asks for aren't there: a recording stream writes nothing.
 
-## Test through the real runtime
+`build_job_context` takes the fields of the context as keyword arguments, such
+as `config` or `oneprovider_domain`, each with a default. Its signature in
+[`testing.py`](https://github.com/onedata/onedata-lambda-sdk/blob/develop/onedata_lambda_sdk/testing.py) lists them.
 
-`run_local` drives the actual `run(handler, raw)` in dev mode — heartbeats are
-logged instead of POSTed, output is not redirected, and the Oneclient mount-wait
-is skipped — with stream output pointed at a temp directory:
+## Test through the runtime
 
 ```python
+from pathlib import Path
+
 from onedata_lambda_sdk.testing import build_request, run_local
 
-def test_end_to_end(tmp_path):
-    request = build_request([{"x": 1}, {"x": 2}], config={"algorithm": "sha256"})
+from my_lambda.handler import handle
+
+def test_through_the_runtime(tmp_path: Path) -> None:
+    request = build_request([{"text": "abc"}], log_level="warning")
     result = run_local(handle, request, out_dir=tmp_path)
 
-    assert result.envelope == {"resultsBatch": [{"result": ...}, {"result": ...}]}
-    assert result.streams["stats"] == [...]
+    assert result.envelope == {"resultsBatch": [{"length": 3}]}
+    assert [m["value"] for m in result.streams["stats"]] == [3]
+    assert "logs" not in result.streams
 ```
 
-`build_request` produces the raw wire request `run()` parses, injecting the
-per-job `__meta.traceId` the framework adds on the wire. `run_local` returns a
-`LocalRunResult` with:
+`build_request` makes the request that Oneprovider would send, from the jobs'
+arguments and the same fields of the context as `build_job_context` takes.
+`run_local` passes it through `run()` in dev mode and returns the response as
+`result.envelope`, and what each stream file received as `result.streams`.
+The response has passed through JSON, as it does in the image: a tuple in a
+result comes back as a list.
 
-- **`.envelope`** — the dict `run()` returned: `{"resultsBatch": [...]}` or
-  `{"exception": ...}`.
-- **`.streams[name]`** — the items each `/out/<name>` file actually received,
-  parsed back from the newline-delimited JSON the flusher wrote.
+`out_dir` is where the stream files go: an empty directory of the test's own,
+because `run_local` reads every file in it back as a stream.
 
-This is the only layer that exercises wire parsing, `JobContext` construction,
-the buffered flusher writing files, envelope assembly, and real log-level
-filtering — the seam unit tests skip by design. The
-[checksum runtime test](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/tests/test_runtime.py)
-checks both the response envelope and the flushed statistics.
+The log entry is missing on purpose: the request sets the log level to
+`warning`. Only this kind of test filters entries by level. The entries
+that pass are in `result.streams` too, under the logger's name.
 
-> [!TIP]
-> **Source:** `onedata-lambda-sdk/onedata_lambda_sdk/testing.py#run_local`,
-> `#build_request`, and `#LocalRunResult`. A non-asserting `run_local.py` demo
-> (for eyeballing output) is different from a test — keep it out of your suite.
+The
+[runtime test of the checksum lambda](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/tests/test_runtime.py)
+checks a response and its statistics this way.
 
-## Test the failure paths
+## Test the failures
 
-The [failure model](writing-a-handler.md#failures) shows up differently across
-the two layers, and that difference is worth a test each.
+A failed job looks the same in both kinds of test. A failure of the whole
+[batch](writing-a-handler.md#failures) doesn't:
 
-- **A per-job error** — with `@per_job`, a job that raises becomes an
-  `AtmException` entry. In a unit test, that entry is in the returned list; in an
-  integration test, it is in `result.envelope["resultsBatch"]` at the job's
-  index.
-- **A precondition error** — a `precondition` that raises `JobException` fails
-  the whole batch. Called directly in a **unit** test, the decorated handler
-  *raises* (assert with `pytest.raises(JobException)`); through **`run_local`**,
-  that raise becomes a top-level `{"exception": ...}` envelope instead.
+| Failure | A unit test sees | `run_local` returns |
+|---|---|---|
+| a job raises `JobException` | `{"exception": "<message>"}` at the job's position in the returned list | the same entry, in `envelope["resultsBatch"]` |
+| a job raises anything else | an entry whose `exception` holds a traceback | the same entry |
+| the `precondition` raises `JobException` | the exception itself | `{"exception": "<message>"}` as the whole `envelope` |
+| a result that JSON can't hold, such as `bytes` or a `NaN` | nothing: the returned list holds the object | `{"exception": "<traceback>"}` as the whole `envelope` |
+| a streamed item that JSON can't hold | nothing: the recording stream keeps the object | `{"exception": "<traceback>"}` as the whole `envelope` |
+
+```python
+from onedata_lambda_sdk.testing import build_job_context, build_jobs
+
+from my_lambda.handler import handle
+
+def test_empty_text_fails_its_job() -> None:
+    rc = build_job_context()
+    results = handle(build_jobs([{"text": ""}, {"text": "abc"}]), rc.context)
+
+    assert results == [{"exception": "Empty text"}, {"length": 3}]
+```
+
+For a handler with a `precondition`, such as the one in
+[Writing a handler](writing-a-handler.md#validate-once-with-a-precondition),
+with the same imports:
 
 ```python
 import pytest
+
 from onedata_lambda_sdk import JobException
 
-def test_bad_config_fails_batch():
+def test_bad_config_fails_the_batch() -> None:
     rc = build_job_context(config={"algorithm": "nope"})
     with pytest.raises(JobException):
-        handle(build_jobs([{"x": 1}]), rc.context)
+        handle(build_jobs([{"file": {"fileId": "f1"}}]), rc.context)
 ```
 
 ## Test mounted file access without Oneclient
 
-Point `ONECLIENT_MOUNT_POINT` at a temporary directory and create files at
-`<mount>/.__onedata__file_id__<file_id>`. The `.__onedata__file_id__` prefix,
-followed by the file's ID, is part of Oneclient's file lookup mechanism, not a
-naming convention: Oneclient recognizes it and resolves the file by ID.
-Creating regular files at these paths lets the handler use `mounted_file_path`
-unchanged in a test.
-
-For example, consider a lambda that reads a mounted file and returns its contents:
+Point `ONECLIENT_MOUNT_POINT` at a temporary directory, and create each file
+at the path that `mounted_file_path` returns for its ID (see
+[File access](file-access.md#read-files-under-the-mount)). The handler then
+runs unchanged:
 
 ```python
 from pathlib import Path
@@ -166,77 +206,129 @@ def handle(job: Job[dict], ctx: JobContext[dict]) -> dict:
     return {"content": Path(path).read_text(encoding="utf-8")}
 ```
 
-You can test this handler with a temporary file whose ID is `f1`:
-
 ```python
 from pathlib import Path
 
 import pytest
+
 from onedata_lambda_sdk.testing import build_request, run_local
+
+from my_lambda.handler import handle
 
 def test_mounted_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     mount = tmp_path / "mount"
     mount.mkdir()
     monkeypatch.setenv("ONECLIENT_MOUNT_POINT", str(mount))
-
     (mount / ".__onedata__file_id__f1").write_text("hello", encoding="utf-8")
-    request = build_request([{"file": {"fileId": "f1"}}])
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
 
-    result = run_local(handle, request, out_dir=tmp_path)
+    request = build_request([{"file": {"fileId": "f1"}}])
+    result = run_local(handle, request, out_dir=out_dir)
 
     assert result.envelope == {"resultsBatch": [{"content": "hello"}]}
 ```
 
-`run_local` skips waiting for a real mount, so the handler reads the temporary
-file through `mounted_file_path`. This tests the handler and SDK together;
-Oneclient and provider permissions are outside its scope. In your lambda's
-tests, import your own handler and adapt the request and expected result to
-its interface. The same temporary-directory setup works with `build_jobs` and
-`build_job_context` for a unit test. For a complete checksum example, see the
-[mounted lambda tests](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/tests/test_runtime.py).
-If your handler writes extended attributes, mock the xattr call to keep the test
-independent of host filesystem support, and assert the attribute name and value.
+The same setup serves a unit test. What it leaves untested is Oneclient itself
+and the permissions in Oneprovider.
 
-## Mock the provider for REST lambdas
+A handler that sets extended attributes is tested with the `xattr` call
+mocked, so that the test doesn't depend on the file system of the machine it
+runs on. Assert on the name and the value that the mock received, as the
+[tests of the image-annotating lambda](https://github.com/onedata/automation-examples/blob/develop/lambdas/annotate-image-mounted/tests/test_handler.py)
+do.
 
-Mock any external calls made by your handler; the helpers do not block network
-access.
+## Mock Oneprovider for a REST lambda
 
-A lambda that calls the Oneprovider REST API needs a stand-in server. The
-example suites use [`pytest-httpserver`](https://pytest-httpserver.readthedocs.io/)
-with [`trustme`](https://trustme.readthedocs.io/) for a self-signed HTTPS
-endpoint, and silence the resulting insecure-request warning in pytest config:
+A handler that calls the REST API is pointed at a server of the test's own.
+The test takes three pieces: the test server with a certificate, a fixture
+that turns the verification of that certificate off, and the server's address
+in the context. Take a handler that returns a file's content, read with the
+`read_content` of
+[File access](file-access.md#read-files-over-rest):
+
+```python
+@per_job
+def handle(job: Job[dict], ctx: JobContext[dict]) -> dict:
+    return {"content": read_content(ctx, job.args["file"]["fileId"]).decode()}
+```
+
+The server is [`pytest-httpserver`](https://pytest-httpserver.readthedocs.io/).
+[`trustme`](https://trustme.readthedocs.io/) makes its certificate, since the
+handler speaks HTTPS:
+
+```bash
+uv add --dev pytest-httpserver trustme
+```
+
+A fixture in `tests/conftest.py` gives the server the certificate:
+
+```python
+import ssl
+
+import pytest
+import trustme
+
+@pytest.fixture(scope="session")
+def httpserver_ssl_context() -> ssl.SSLContext:
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    trustme.CA().issue_cert("localhost").configure_cert(context)
+    return context
+```
+
+The test passes the server's address as the context's `oneprovider_domain`.
+`trustme` issues the certificate from a CA of its own. The handler doesn't
+trust that CA. So the test also sets
+`VERIFY_SSL_CERTIFICATES`, the variable that the handler reads, to `"false"`:
+
+```python
+import pytest
+from pytest_httpserver import HTTPServer
+
+from onedata_lambda_sdk.testing import build_job_context, build_jobs
+
+from my_lambda.handler import handle
+
+@pytest.fixture(autouse=True)
+def _disable_ssl_verification(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VERIFY_SSL_CERTIFICATES", "false")
+
+def test_reads_content_over_rest(httpserver: HTTPServer) -> None:
+    httpserver.expect_request("/api/v3/oneprovider/data/f1/content").respond_with_data(b"hello")
+    rc = build_job_context(
+        oneprovider_domain=f"{httpserver.host}:{httpserver.port}",
+        access_token="test-token",
+    )
+
+    results = handle(build_jobs([{"file": {"fileId": "f1"}}]), rc.context)
+
+    assert results == [{"content": "hello"}]
+```
+
+Unverified requests make `urllib3` warn. The pytest configuration silences
+the warning:
 
 ```toml
 [tool.pytest.ini_options]
 filterwarnings = ["ignore::urllib3.exceptions.InsecureRequestWarning"]
 ```
 
-Point the handler at the mock server's URL (via the job args or config it reads)
-and assert on both the handler's results and the requests the server received,
-as in the
-[REST checksum tests](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-rest/tests/test_handler.py)
-and their
-[TLS fixtures](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-rest/tests/conftest.py).
+The
+[tests of the REST checksum lambda](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-rest/tests/test_handler.py)
+also assert on the requests that the server received.
 
-> [!TIP]
-> **Source:** worked suites in `automation-examples` —
-> [lambdas/calculate-checksum-mounted/tests/test_handler.py](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/tests/test_handler.py)
-> (unit) and
-> [lambdas/calculate-checksum-mounted/tests/test_runtime.py](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/tests/test_runtime.py)
-> (integration); the REST mock fixtures live in
-> [lambdas/calculate-checksum-rest/tests/conftest.py](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-rest/tests/conftest.py).
+The helpers don't block the network: a call that the test doesn't mock goes
+out.
 
 ## What you get
 
-A test suite that runs in milliseconds without Docker: unit tests pinning handler
-logic and side effects, and integration tests proving the lambda works through
-the same `run()` the deployed image calls. Both run under plain `pytest`, locally
-and in CI.
+Tests that run in milliseconds: unit tests that pin the handler's logic and
+its side effects, and tests through the runtime that send the lambda a whole
+request.
 
 ## Next steps
 
-- **Understand what the streams contain** —
-  [Streaming logs and stats](streaming-logs-and-stats.md).
-- **Build and ship the tested lambda** —
-  [Single-lambda repo](single-lambda-repo.md).
+- [Streaming logs and stats](streaming-logs-and-stats.md): what the streams
+  that a test reads hold.
+- [Writing a handler](writing-a-handler.md#failures): every failure and what
+  it leads to.
