@@ -63,6 +63,24 @@ FIRST_HEARTBEAT_RETRY_DELAY_SEC: Final[int] = 5
 MOUNT_POINT_TIMEOUT_SEC: Final[int] = 120
 MOUNT_POINT_POLL_INTERVAL_SEC: Final[float] = 0.5
 
+# The fields of a request's `ctx` that debug mode logs. `accessToken` and `heartbeatUrl`
+# stay out: whoever reads the log could act as the user with one, or post the batch's
+# results with the other. A field is listed here, never excluded, so that a field that
+# Oneprovider adds later stays out of the log until someone lists it.
+_LOGGED_CTX_FIELDS: Final[frozenset[str]] = frozenset(
+    {
+        "userId",
+        "spaceId",
+        "atmWorkflowExecutionId",
+        "oneproviderDomain",
+        "oneproviderId",
+        "onezoneDomain",
+        "timeoutSeconds",
+        "logLevel",
+        "config",
+    }
+)
+
 #: A runtime diagnostic logger: `log(severity, message)` -> /tmp/lambda.out.
 DiagLogger = Callable[[str, str], None]
 
@@ -119,7 +137,7 @@ def run(
             # surfaces as the top-level exception envelope below rather than a type error.
             request: AtmJobBatchRequest[Any] = json.loads(raw)
             if debug_mode:
-                log("debug", f"Input: {request}")
+                log("debug", f"Input: {_loggable_request(request)}")
 
             ctx_wire = request["ctx"]
 
@@ -259,6 +277,15 @@ def _await_oneclient_mount(log: DiagLogger) -> None:
     reason = f": {last_error}" if last_error is not None else ""
     log("error", f"Did not manage to mount Oneclient{reason}")
     raise _OneclientMountError
+
+
+def _loggable_request(request: object) -> object:
+    """Return the request as debug mode logs it: its args, and `ctx`'s listed fields."""
+    if not isinstance(request, dict) or not isinstance(request.get("ctx"), dict):
+        return "<malformed request>"
+
+    ctx = {k: v for k, v in request["ctx"].items() if k in _LOGGED_CTX_FIELDS}
+    return {"ctx": ctx, "argsBatch": request.get("argsBatch")}
 
 
 def _make_heartbeat_sender(

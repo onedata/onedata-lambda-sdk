@@ -172,6 +172,39 @@ def test_debug_mode_follows_the_variable_oneprovider_sets(
     assert "Lambda is running in debug mode" in capsys.readouterr().err
 
 
+def test_debug_mode_logs_the_request_without_the_token_and_the_heartbeat_url(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    @per_job
+    def handle(job: Job[Any], ctx: JobContext[Any]) -> Any:
+        return job.args["x"]
+
+    monkeypatch.setenv(ENV_DEBUG_MODE, "true")
+    request = build_request(
+        [{"x": "an-argument"}],
+        space_id="a-space",
+        access_token="a-secret-token",
+        heartbeat_url="https://oneprovider.test/a-secret-batch/heartbeat",
+    )
+    run_local(handle, request, out_dir=tmp_path)
+
+    [input_line] = [line for line in capsys.readouterr().err.splitlines() if "Input:" in line]
+    assert "a-space" in input_line
+    assert "an-argument" in input_line
+    assert "a-secret-token" not in input_line
+    assert "a-secret-batch" not in input_line
+
+
+def test_debug_mode_logs_a_malformed_request_as_such(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv(ENV_DEBUG_MODE, "true")
+    result = run_local(lambda jobs, ctx: [], json.dumps(["not", "a", "request"]), out_dir=tmp_path)
+
+    assert "exception" in result.envelope
+    assert "Input: <malformed request>" in capsys.readouterr().err
+
+
 def test_missing_trace_id_is_top_level_exception(tmp_path: Path) -> None:
     @per_job
     def handle(job: Job[Any], ctx: JobContext[Any]) -> Any:
