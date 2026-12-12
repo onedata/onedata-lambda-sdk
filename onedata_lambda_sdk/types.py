@@ -11,9 +11,7 @@ __license__ = "This software is released under the MIT license cited in LICENSE.
 from typing import Any, Literal, NotRequired, TypedDict
 
 
-##===================================================================
-## Basic automation data types
-##===================================================================
+# --- Basic automation data types -----------------------------------------------------
 
 
 type FileType = Literal["REG", "DIR", "SYMLNK"]

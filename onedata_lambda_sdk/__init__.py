@@ -29,18 +29,18 @@ from .types import (
 
 
 __all__ = [
-    # runtime
+    # Runtime
     "run",
     "per_job",
     "DEFAULT_MAX_WORKERS",
-    # handler API
+    # Handler API
     "Job",
     "JobContext",
     "JobException",
-    # mounted Oneclient helpers
+    # Mounted Oneclient helpers
     "mount_point",
     "mounted_file_path",
-    # wire/contract field types (Atm*)
+    # Wire and contract field types (`Atm*`)
     "AtmException",
     "AtmObject",
     "AtmDataset",
@@ -52,6 +52,6 @@ __all__ = [
     "ProtectionFlag",
     "InheritancePath",
     "LogLevel",
-    # builders
+    # Builders
     "TimeSeriesMeasurementBuilder",
 ]
