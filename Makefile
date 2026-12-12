@@ -22,10 +22,10 @@ sync: ## sync the dev env (uv sync)
 
 ##@ checks
 
-format: ## ruff format + autofix
+format: ## ruff: apply the fixes, then format
 	$(call print_target)
+	uv run ruff check --fix --exit-zero .
 	uv run ruff format .
-	uv run ruff check --fix .
 
 format-check: ## ruff format --check
 	$(call print_target)

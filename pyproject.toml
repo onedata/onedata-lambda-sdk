@@ -42,6 +42,8 @@ dev = [
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+# without this, `ruff format` rewrites the Python blocks of Markdown files
+extend-exclude = ["*.md"]
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "UP", "B", "SIM", "PL"]
@@ -50,7 +52,10 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"**/tests/**/*.py" = ["PLR2004"]  # magic numbers are the point of test assertions
+"**/tests/**/*.py" = [
+    "PLR2004",  # magic numbers are the point of test assertions
+    "PLC0415",  # imports inside test functions are fine for locality
+]
 
 [tool.ruff.lint.isort]
 # 2 blank lines after imports, matching automation-examples (shared lambda v3 convention).
@@ -62,10 +67,8 @@ warn_redundant_casts = true
 warn_unused_ignores = true
 warn_unused_configs = true
 warn_return_any = true
-no_implicit_optional = true
 strict_equality = true
 disallow_untyped_defs = true
-disallow_incomplete_defs = true
 
 [tool.pytest.ini_options]
 addopts = "--import-mode=importlib"
