@@ -4,9 +4,12 @@ source_modules:
   - lambda-base/templates/Dockerfile
   - lambda-base/build-lambda
   - onedata-lambda-sdk/pyproject.toml
+  - onedata-lambda-sdk/onedata_lambda_sdk/runtime.py
+  - op-worker/src/modules/automation/task/executor/platforms/openfaas/atm_openfaas_task_executor.erl
 source_commits:
-  lambda-base: 1585b2d
-  onedata-lambda-sdk: 49b1b0a
+  lambda-base: 12d0556
+  onedata-lambda-sdk: fafbea3
+  op-worker: aae1b2f347
 ---
 
 # Using a vendored SDK wheel
@@ -17,8 +20,8 @@ that repository.
 
 ## When to use this
 
-You changed the SDK, and the change has to be seen in a lambda's image: it
-touches what the tests leave out, such as the output redirect or a real
+Your change to the SDK has to be seen in a lambda's image: it touches what
+the tests leave out, such as the output redirect or a real
 heartbeat. For tests on the host alone, an
 [editable path](#iterate-on-the-host-with-an-editable-path) is quicker.
 
@@ -28,16 +31,6 @@ heartbeat. For tests on the host alone, an
 - A lambda repository that builds, as
   [Single-lambda repo](single-lambda-repo.md) leaves it.
 - uv and Docker.
-
-## Why a wheel, and not a path
-
-<sub>source: `lambda-base/templates/Dockerfile`</sub>
-
-Pointing uv at the checkout, with `{ path = "../onedata-lambda-sdk" }`, works on
-the host and fails in `docker build`. The lambda's Dockerfile mounts only the
-build context, the repository that holds the lambda, and a sibling checkout is
-outside it. A wheel under `vendor/` is inside, so the SDK resolves the same way
-on the host and in the image.
 
 ## 1. Vendor the wheel
 
@@ -53,7 +46,7 @@ cp dist/onedata_lambda_sdk-*.whl /path/to/my-lambda/vendor/
 ```
 
 `dist/` is emptied first, because `uv build` leaves the wheels of earlier
-versions there, and the copy would take them along.
+versions there. The copy would take them along.
 
 Add `vendor/` to the lambda repository's `.gitignore`: the wheel is for local
 development and is never committed. The image build still sees it, because
@@ -73,25 +66,87 @@ uv lock
 uv sync
 ```
 
-`uv.lock` now names the wheel's path as the source of `onedata-lambda-sdk`,
-and the image builds with it, as in
+`uv.lock` now names the wheel's path as the source of `onedata-lambda-sdk`.
+The image builds with it, as in
 [step 7 of Single-lambda repo](single-lambda-repo.md#7-build-the-image).
 
 Leave these changes of `pyproject.toml` and `uv.lock` out of your commits, as
-the wheel is: they name a file that git ignores, so a fresh clone fails
-`uv sync`. [Step 3](#3-switch-back-to-the-released-sdk) reverts them.
+the wheel is. They name a file that git ignores: a fresh clone would fail
+`uv sync`. [Step 4](#4-switch-back-to-the-released-sdk) reverts them.
 
-The run of that step is in dev mode, which turns off the redirect, the wait
-for a mount and the heartbeat. To see a change of one of those at work, push
-the image to `docker.onedata.org`, the team's private registry, and run the
-lambda in a workflow of a test deployment:
+## 2. Run the image in a deployment
+
+<sub>source:
+`op-worker/src/modules/automation/task/executor/platforms/openfaas/atm_openfaas_task_executor.erl#log_function_registering/2`,
+`op-worker/src/modules/automation/task/executor/platforms/openfaas/atm_openfaas_task_executor.erl#abort/2`,
+`op-worker/src/modules/automation/task/executor/platforms/openfaas/atm_openfaas_task_executor.erl#teardown/2`,
+`onedata-lambda-sdk/onedata_lambda_sdk/runtime.py#_deliver_first_heartbeat`</sub>
+
+Step 7 of Single-lambda repo runs the image in
+[dev mode](../internals/runtime-and-lifecycle.md#dev-mode-and-debug-mode).
+Dev mode skips the heartbeats and the wait for the mount: they need a
+deployment. It also leaves the output where it is. To see your change at
+work, push the image to a registry that a test deployment pulls from, such as
+`docker.onedata.org`, the team's private one:
 
 ```bash
-docker tag my-lambda:dev docker.onedata.org/my-lambda:dev
-docker push docker.onedata.org/my-lambda:dev
+docker tag my-lambda:dev REGISTRY/my-lambda:dev
+docker push REGISTRY/my-lambda:dev
 ```
 
-## 2. Refresh the wheel after a change
+Then add a revision of the lambda that names `REGISTRY/my-lambda:dev`, and
+run it in a workflow of that deployment.
+
+The runtime's log, with your handler's output, is in `/tmp/lambda.out` in the
+function's container. `kubectl logs` shows only the lines of the watchdog that
+starts the runtime. The task's audit log names the function, in its entry
+"Registering docker '…' as function '…'". The function's deployment and its
+container carry that name:
+
+```bash
+kubectl exec deploy/FUNCTION -c FUNCTION -- cat /tmp/lambda.out
+```
+
+Add `-n` with the namespace of the functions, where it isn't kubectl's default.
+
+Oneprovider removes the function, and the log with it, when the lane run of
+its task stops. By default it does so sooner, as soon as the task stops for a
+reason other than a pause. Two options of `op_worker` keep the function and
+add to its log. In a deployment made with onenv, they go into the
+Oneprovider's overlay in the environment file:
+
+```yaml
+oneprovider-1:
+  workerOverlayConfig: |-
+    [{op_worker, [
+      {atm_openfaas_function_removal_strategy, never},
+      {openfaas_function_debug_mode, true}
+    ]}].
+```
+
+| `atm_openfaas_function_removal_strategy` | The functions it removes |
+|---|---|
+| `always`, the default | all |
+| `upon_success` | those of tasks that finished or were skipped |
+| `never` | none |
+
+`openfaas_function_debug_mode` makes the runtime log the request. It logs the
+response too, unless the batch fails as a whole; see [debug mode](../internals/runtime-and-lifecycle.md#dev-mode-and-debug-mode).
+
+Each delivered heartbeat logs `Heartbeat sent`. The first comes after
+`Sending first heartbeat`. A first heartbeat that doesn't get through logs a
+warning at each of its 10 attempts, 5 s apart, and then the request fails.
+When each attempt fails at once, as on a certificate that fails verification,
+the request fails after about 45 s; see
+[heartbeats](../internals/runtime-and-lifecycle.md#heartbeats-step-4).
+
+After [step 3](#3-refresh-the-wheel-after-a-change), rebuild the image and push
+it under the same tag. The next execution runs it. Every lane run creates new
+functions for its tasks. Their pods pull the tag again: OpenFaaS starts them
+with the image pull policy `Always`. That's the default of the value
+`openfaas.functions.imagePullPolicy` in Onedata's `oneprovider` chart.
+
+## 3. Refresh the wheel after a change
 
 After each change of the SDK, rebuild the wheel, replace the vendored one, and
 lock again. In the lambda's repository:
@@ -110,7 +165,7 @@ with it: point `[tool.uv.sources]` at the new file before you lock.
 `--refresh-package` makes uv hash the new wheel: while the version number is
 the same, a plain `uv lock` keeps the hash of the old one.
 
-## 3. Switch back to the released SDK
+## 4. Switch back to the released SDK
 
 When the change is released, or the test is done:
 
@@ -122,6 +177,8 @@ The dependency in `dependencies` then resolves from PyPI as before.
 
 ## Iterate on the host with an editable path
 
+<sub>source: `lambda-base/templates/Dockerfile`</sub>
+
 For host-side tests and `run_local`, an editable source saves the rebuild:
 every edit of the SDK takes effect at once.
 
@@ -130,8 +187,9 @@ every edit of the SDK takes effect at once.
 onedata-lambda-sdk = { path = "../onedata-lambda-sdk", editable = true }
 ```
 
-`docker build` fails with this source, for the reason above. Switch to the
-wheel before you build an image.
+`docker build` fails with this source: the lambda's Dockerfile mounts only
+the build context (the repository that holds the lambda). A sibling checkout
+is outside it. Switch to the wheel before you build an image.
 
 ## In a uv workspace
 
@@ -143,7 +201,7 @@ refresh is the same, run in the root.
 
 | Symptom | Fix |
 |---|---|
-| `uv sync` fails with a hash mismatch after a refresh | lock with `--refresh-package onedata-lambda-sdk`, as in step 2, and sync again |
+| `uv sync` fails with a hash mismatch after a refresh | lock with `--refresh-package onedata-lambda-sdk`, as in step 3, and sync again |
 | `docker build` can't find the SDK | an editable source is still in place: switch to the vendored wheel and lock again |
 | uv can't find the wheel under `vendor/` | the SDK's version changed and the wheel's name with it: point `[tool.uv.sources]` at the new file and lock again |
-| the image runs the SDK without your change | the vendored wheel is the old one: refresh it, as in step 2, and rebuild the image |
+| the image runs the SDK without your change | the vendored wheel is the old one: refresh it, as in step 3, and rebuild the image |

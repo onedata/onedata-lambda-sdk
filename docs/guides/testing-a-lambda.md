@@ -6,15 +6,15 @@ source_modules:
   - onedata-lambda-sdk/onedata_lambda_sdk/perjob.py
   - onedata-lambda-sdk/onedata_lambda_sdk/runtime.py
 source_commits:
-  onedata-lambda-sdk: ee619fa
+  onedata-lambda-sdk: fafbea3
 ---
 
 # Testing a lambda
 
 A handler is tested with plain `pytest`, without Docker and without Oneprovider.
-The SDK's helpers give two kinds of test: a unit test calls the handler with a
-context that records what the handler does, and a test through the runtime sends
-a request the way Oneprovider would.
+The SDK's helpers give two kinds of test. A unit test calls the handler with a
+context that records what the handler does. A test through the runtime sends a
+request the way Oneprovider would.
 
 ## When to use this
 
@@ -26,7 +26,7 @@ a request the way Oneprovider would.
 
 A lambda project, as in [Single-lambda repo](single-lambda-repo.md), with
 `pytest` among its development dependencies: `uv add --dev pytest`. The tests
-go into `tests/`, and `uv run pytest` runs them.
+go into `tests/`. `uv run pytest` runs them.
 
 A repo with several lambdas needs one more setting for pytest; see
 [step 2 of the workspace guide](shared-code-uv-workspace.md#2-add-the-workspaces-root).
@@ -42,8 +42,8 @@ The helpers are in `onedata_lambda_sdk.testing`:
 | unit | `build_jobs`, `build_job_context` | the handler, with services that record | the parsing of the request, the stream files, the filtering of log entries by level |
 | through the runtime | `build_request`, `run_local` | all of that, in the SDK's `run()` | Docker, the redirect of output, the wait for a mount, the delivery of heartbeats |
 
-The examples test this handler, which counts the characters of a text, logs
-the text, and streams a measurement:
+The examples test this handler. It counts the characters of a text, logs the
+text, and streams a measurement:
 
 ```python
 from onedata_lambda_sdk import Job, JobContext, JobException, TimeSeriesMeasurementBuilder, per_job
@@ -109,7 +109,7 @@ The measurements are compared by their `value`, because a measurement's
 > written stream asks for aren't there: a recording stream writes nothing.
 
 `build_job_context` takes the fields of the context as keyword arguments, such
-as `config` or `oneprovider_domain`, each with a default; its signature in
+as `config` or `oneprovider_domain`, each with a default. Its signature in
 [`testing.py`](https://github.com/onedata/onedata-lambda-sdk/blob/develop/onedata_lambda_sdk/testing.py) lists them.
 
 ## Test through the runtime
@@ -136,11 +136,12 @@ arguments and the same fields of the context as `build_job_context` takes.
 `result.envelope`, and what each stream file received as `result.streams`.
 The response has passed through JSON, as it does in the image: a tuple in a
 result comes back as a list.
+
 `out_dir` is where the stream files go: an empty directory of the test's own,
 because `run_local` reads every file in it back as a stream.
 
 The log entry is missing on purpose: the request sets the log level to
-`warning`, and only this kind of test filters entries by level. The entries
+`warning`. Only this kind of test filters entries by level. The entries
 that pass are in `result.streams` too, under the logger's name.
 
 The
@@ -252,9 +253,9 @@ def handle(job: Job[dict], ctx: JobContext[dict]) -> dict:
     return {"content": read_content(ctx, job.args["file"]["fileId"]).decode()}
 ```
 
-The server is [`pytest-httpserver`](https://pytest-httpserver.readthedocs.io/),
-and [`trustme`](https://trustme.readthedocs.io/) makes its certificate, since
-the handler speaks HTTPS:
+The server is [`pytest-httpserver`](https://pytest-httpserver.readthedocs.io/).
+[`trustme`](https://trustme.readthedocs.io/) makes its certificate, since the
+handler speaks HTTPS:
 
 ```bash
 uv add --dev pytest-httpserver trustme
@@ -275,9 +276,10 @@ def httpserver_ssl_context() -> ssl.SSLContext:
     return context
 ```
 
-The test passes the server's address as the context's `oneprovider_domain`,
-and sets `VERIFY_SSL_CERTIFICATES` to `"false"`, which the handler reads,
-because the certificate is self-signed:
+The test passes the server's address as the context's `oneprovider_domain`.
+`trustme` issues the certificate from a CA of its own. The handler doesn't
+trust that CA. So the test also sets
+`VERIFY_SSL_CERTIFICATES`, the variable that the handler reads, to `"false"`:
 
 ```python
 import pytest
@@ -303,8 +305,8 @@ def test_reads_content_over_rest(httpserver: HTTPServer) -> None:
     assert results == [{"content": "hello"}]
 ```
 
-Unverified requests make `urllib3` warn; the pytest configuration silences the
-warning:
+Unverified requests make `urllib3` warn. The pytest configuration silences
+the warning:
 
 ```toml
 [tool.pytest.ini_options]

@@ -8,19 +8,16 @@ source_modules:
   - onedata-lambda-sdk/onedata_lambda_sdk/runtime.py
   - op-worker/src/modules/automation/task/executor/platforms/openfaas/atm_openfaas_task_executor.erl
 source_commits:
-  lambda-base: 7b36529
-  onedata-lambda-sdk: ee619fa
+  lambda-base: 12d0556
+  onedata-lambda-sdk: fafbea3
   op-worker: fec9793f15
 ---
 
 # Single-lambda repo
 
 From an empty directory to a built lambda image: one handler, one repository,
-one Docker image. The lambda counts the characters of a text, which is enough
-to see every part of the path work.
-
-<!-- FLAG: VFS-13872 changes this: the base image on Docker Hub doesn't check
-     that the handler loads until it is published again. -->
+one Docker image. The lambda counts the characters of a text. Such a lambda is
+enough to see every part of the path work.
 
 ## When to use this
 
@@ -49,7 +46,7 @@ my-lambda/
     └── handler.py        # your handler
 ```
 
-`my-lambda` is the project's name and `my_lambda` its import package: choose
+`my-lambda` is the project's name. `my_lambda` is its import package. Choose
 your own, and keep the two alike. With the build backend of step 2 the
 directory under `src/` is the project's name with `_` for `-`.
 
@@ -81,9 +78,18 @@ is missing:
 |---|---|
 | the `onedata-lambda-sdk` dependency | the base image hands every request to the SDK |
 | one `onedata.lambda` entry point, no more | it's how the base image finds your handler |
-| a `[build-system]` table | without one uv installs the dependencies and skips the project, so the entry point is never registered |
+| a `[build-system]` table | without one, uv installs the dependencies and skips the project; the entry point is then never registered |
 
 A `name` and a `version` are what uv asks of every project.
+
+A lambda that needs OS packages declares them too, under a table of its own.
+The build installs them. They are Debian packages: the base image is built on
+[`python:3.12-slim`](https://github.com/docker-library/official-images/blob/master/library/python).
+
+```toml
+[tool.onedata.lambda]
+system-packages = ["libmagic1"]
+```
 
 ## 3. Write the handler
 
@@ -99,7 +105,7 @@ def handle(job: Job[dict], ctx: JobContext[dict]) -> dict:
 
 The module and the function are the ones the entry point names:
 `my_lambda.handler:handle`. The handler takes an argument `text` and returns a
-result `length`; the lambda's schema declares both under these names in
+result `length`. The lambda's schema declares both under these names in
 step 8.
 
 ## 4. Lock and install the dependencies
@@ -109,7 +115,7 @@ uv lock
 uv sync
 ```
 
-`uv lock` writes `uv.lock`, which the image build installs from: the image
+`uv lock` writes `uv.lock`. The image build installs from it. So the image
 gets the versions you tested with. `uv sync` creates `.venv/` for the next
 step. Commit `uv.lock`, and run `uv lock` again whenever the dependencies in
 `pyproject.toml` change: the image build stops on a lock that is behind them.
@@ -142,10 +148,10 @@ The last line of the output is the response, with one result per job:
 {'resultsBatch': [{'length': 3}, {'length': 7}]}
 ```
 
-`build_request` makes the request that Oneprovider would send, and `run_local`
-passes it through the same runtime that the image runs, in its dev mode: a
-heartbeat is logged and not sent, and the runtime's own log lines, which
-precede the response, stay on the console. `out_dir` is where a handler's
+`build_request` makes the request that Oneprovider would send. `run_local`
+passes it through the same runtime that the image runs, in its dev mode. Dev
+mode logs a heartbeat instead of sending it. It also leaves the runtime's own
+log lines on the console, before the response. `out_dir` is where a handler's
 stream files go; this handler writes none.
 [Testing a lambda](testing-a-lambda.md) turns such a run into tests.
 
@@ -171,21 +177,12 @@ RUN --mount=type=cache,target=/home/app/.cache/uv \
 USER app
 ```
 
-The whole build is the `build-lambda` script of the base image, so a newer
-base image changes the build and your repo stays as it is. `LAMBDA_PACKAGE`
+The whole build is the `build-lambda` script of the base image. So a newer
+base image changes the build, while your repo stays as it is. `LAMBDA_PACKAGE`
 stays empty in a single-lambda repo.
 
-Add a `.dockerignore` with the line `.venv/`, so the local environment isn't
-sent to the build.
-
-A lambda that needs OS packages declares them in `pyproject.toml`, and the
-build installs them. They are Debian packages: the base image is built on
-`python:3.12-slim`.
-
-```toml
-[tool.onedata.lambda]
-system-packages = ["libmagic1"]
-```
+Add a `.dockerignore` with the line `.venv/`, so that the local environment
+isn't sent to the build.
 
 ## 7. Build the image
 
@@ -195,13 +192,14 @@ system-packages = ["libmagic1"]
 docker build --pull -t my-lambda:dev .
 ```
 
-`--pull` fetches the current base image: the tag `v3` moves, and without it
-Docker builds on whatever copy the machine holds.
+`--pull` fetches the current base image. The tag `v3` moves: without
+`--pull`, Docker builds on whatever copy the machine holds.
 
 The build ends by loading the handler the way the image does on a request. A
 handler that can't be loaded, for a missing `[build-system]` table or for an
 import that fails, stops the build and not the first job. To find the step that
-stopped a build, see the [README of the base image](https://github.com/onedata/lambda-base/blob/develop/README.md#what-the-build-does), which lists every step.
+stopped a build, see the build's steps in the
+[README of the base image](https://github.com/onedata/lambda-base/blob/develop/README.md#what-the-build-does).
 
 To see the image answer a request, write one to a file and pipe it in:
 
@@ -248,11 +246,20 @@ is a complete schema of this size, as a dump: the JSON file that an
 automation inventory downloads for a lambda. How each part of a schema meets
 the handler is in the [overview](../_overview.md#what-you-write).
 
+To see the lambda answer, build a workflow around it: a store that holds a
+text, a lane that iterates that store, and a task that runs the lambda. Map
+the argument `text` from the iterated item, and the result `length` to a
+single-value store of numbers. Execute the workflow: the store of numbers then
+holds the text's length. The workflows of
+[automation-examples](https://github.com/onedata/automation-examples/blob/develop/README.md#workflows)
+are complete workflows to start from.
+
 ## What you get
 
 A repository that builds into a lambda image with one command, a handler you
-can run without Docker, and a build that fails early: on a missing
-requirement, and on a handler that doesn't load.
+can run without Docker, a build that fails early (on a missing requirement,
+and on a handler that doesn't load), and the lambda in Onedata, ready for a
+workflow.
 
 ## Next steps
 

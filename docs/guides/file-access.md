@@ -7,12 +7,14 @@ source_modules:
   - automation-examples/lambdas/calculate-checksum-mounted/src/calculate_checksum_mounted/handler.py
   - automation-examples/lambdas/calculate-checksum-rest/src/calculate_checksum_rest/handler.py
   - op-worker/src/modules/automation/task/executor/platforms/openfaas/atm_openfaas_task_executor.erl
+  - op-worker/src/modules/automation/task/job/atm_run_job_batch_ctx.erl
   - op-worker/src/modules/automation/workflow/atm_workflow_execution_handler.erl
   - op-worker/src/middleware/plugins/automation/atm_workflow_execution_middleware_plugin.erl
+  - op-worker/src/modules/fslogic/operations/dataset_req.erl
   - ctool/src/auth/provider_offline_access.erl
 source_commits:
-  onedata-lambda-sdk: a1cea65
-  automation-examples: 5db97ec
+  onedata-lambda-sdk: fafbea3
+  automation-examples: 5f8803c
   op-worker: fec9793f15
   ctool: 66abeef0
 ---
@@ -21,7 +23,7 @@ source_commits:
 
 A handler reaches the files of a space in one of two ways: under a mounted
 Oneclient, as local files, or over Oneprovider's REST API, with the access
-token of its context. The lambda's schema chooses the way, and the handler is
+token of its context. The lambda's schema chooses the way. The handler is
 written for the one it gets.
 
 ## When to use this
@@ -39,56 +41,67 @@ edit the lambda's schema.
 An argument of the data type `file` arrives as an `AtmFile`, a dict that
 carries the attributes its entry in the schema requests, and no others. A
 handler that reads `job.args["file"]["type"]` needs `type` among the
-`attributes` of that argument; `fileId` is requested the same way. Every
+`attributes` of that argument. `fileId` is requested the same way. Every
 named attribute a file can carry is a field of `AtmFile` in
 [`types.py`](https://github.com/onedata/onedata-lambda-sdk/blob/develop/onedata_lambda_sdk/types.py).
-An extended attribute requested as `xattr.NAME` arrives under that key, which
-`AtmFile` doesn't type.
+An extended attribute requested as `xattr.NAME` arrives under that key.
+`AtmFile` doesn't type it.
 
 ## Choose mounted or REST
+
+<sub>source:
+`op-worker/src/modules/automation/task/executor/platforms/openfaas/atm_openfaas_task_executor.erl#add_oneclient_annotations_if_required/2`,
+`onedata-lambda-sdk/onedata_lambda_sdk/runtime.py#_await_oneclient_mount`</sub>
 
 The switch is `mountOneclient` in the `dockerExecutionOptions` of the schema.
 A mounted lambda can call the REST API as well: the token and the domain are
 in every context.
 
-| | Mounted | REST |
+| Aspect | Mounted | REST |
 |---|---|---|
 | Large content | preferred | slower |
 | POSIX operations, such as `stat` or extended attributes | native | through HTTP calls |
 | Start of a batch | waits for the mount while it isn't ready, for 120 s at most | no wait |
 | Work on metadata alone | more than it needs | preferred |
 
-With `readonly` on in the same options, the lambda can only read, whichever way
-it takes: Oneprovider confines the mount's token and the context's
-`access_token` to reading. Two changes still get through: the mode of a file
-that the user owns, and, when the user may register files in a space on an
-imported storage, a file's registration over REST.
-
-<!-- FLAG: ATM-63 changes this: the read-only check lets through what needs
-only ownership, and chmod needs nothing more. -->
-<!-- FLAG: ATM-86 changes this: the registration of a file doesn't check the
-read-only constraint. -->
-
-Either way the lambda acts as the user who scheduled the workflow execution,
-or who last resumed it, repeated one of its lane runs, or forced it on.
-Another member of the space may do any of those to an execution that isn't
-theirs, with the privilege to manage the space's executions; `ctx.user_id`
-names the user. The token isn't confined to the execution's space: the lambda
-reaches every file that the user can reach through this Oneprovider. The token
-is valid at this Oneprovider alone.
+## Whose rights the lambda has
 
 <sub>source:
-`op-worker/src/modules/automation/workflow/atm_workflow_execution_handler.erl`,
-`op-worker/src/middleware/plugins/automation/atm_workflow_execution_middleware_plugin.erl#authorize`,
-`ctool/src/auth/provider_offline_access.erl#build_token_caveats`</sub>
+`op-worker/src/modules/automation/workflow/atm_workflow_execution_handler.erl#start/3`,
+`#repeat/4`, `#resume/2`, `#force_continue/2`,
+`op-worker/src/middleware/plugins/automation/atm_workflow_execution_middleware_plugin.erl#authorize/2`,
+`ctool/src/auth/provider_offline_access.erl#build_token_caveats/3`,
+`op-worker/src/modules/automation/task/executor/platforms/openfaas/atm_openfaas_task_executor.erl#add_oneclient_annotations_if_required/2`,
+`op-worker/src/modules/automation/task/job/atm_run_job_batch_ctx.erl#get_access_token/1`,
+`op-worker/src/modules/fslogic/operations/dataset_req.erl#cancel_archive_recall/3`</sub>
+
+The lambda acts as the user who scheduled the workflow execution, or who last
+resumed it, repeated one of its lane runs, or forced it on. Another member of
+the space may do any of those to an execution that isn't theirs, with the
+privilege to manage the space's executions. `ctx.user_id` names the user.
+
+The execution doesn't confine the token to its space: the lambda reaches every
+file that the user can reach through this Oneprovider. The lambda's token keeps
+the caveats of the user's own token that limit the data, the interface, and the
+API. Beyond those, the token is valid at this Oneprovider alone.
+
+With `readonly` on in the `dockerExecutionOptions`, the lambda can only read,
+mounted or over REST: Oneprovider confines the mount's token and the
+context's `access_token` to reading. Three changes still get through:
+
+- the mode of a file that the user owns
+- a file's registration over REST, when the user may register files in a
+  space on an imported storage
+- the cancellation of a recall over REST, when the user may recall archives
+  in the space
 
 ## Read files under the mount
 
 <sub>source:
 `onedata-lambda-sdk/onedata_lambda_sdk/oneclient.py#mounted_file_path`</sub>
 
-With `mountOneclient` on, a Oneclient sidecar mounts the space, and the SDK
-waits for the mount before it calls the handler. A file opens by its ID alone:
+With `mountOneclient` on, a Oneclient sidecar mounts the space. The SDK waits
+for the mount before it calls the handler. A file opens by its ID alone:
 
 ```python
 from onedata_lambda_sdk import Job, JobContext, mounted_file_path, per_job
@@ -101,11 +114,12 @@ def handle(job: Job[JobArgs], ctx: JobContext[TaskConfig]) -> JobResult:
     ...
 ```
 
-`mounted_file_path(file_id)` returns `<mount>/.__onedata__file_id__<id>`, a
-path that Oneclient gives every file, wherever the file sits in the tree.
-`mount_point()` returns the mount's root; use it instead of a path written
-into the code, because the schema sets where the mount is
-(`oneclientMountPoint`).
+`mounted_file_path(file_id)` returns `<mount>/.__onedata__file_id__<id>`, a path
+that Oneclient gives every file, wherever the file sits in the tree.
+`mount_point()` returns the mount's root. With the default options, the root
+holds one directory, the execution's space, named after the space. Use
+`mount_point()` instead of a path written into the code: the schema sets where
+the mount is (`oneclientMountPoint`).
 
 POSIX operations work on these paths, extended attributes included:
 
@@ -118,14 +132,12 @@ xattr.xattr(path).set("checksum.sha256", value.encode())
 `xattr` is a third-party package: add it with `uv add xattr`, run in the
 lambda's directory.
 
-Under the mount's root is one directory, the execution's space, named after
-the space.
 Writing works on the mount too: the
 [download lambda](https://github.com/onedata/automation-examples/blob/develop/lambdas/download-file-mounted/src/download_file_mounted/handler.py)
 creates its files under the mount's root.
 
-A file that can't be opened raises `OSError`, which is reported as a bug, with
-a traceback, unless the handler turns it into a `JobException`.
+A file that can't be opened raises `OSError`. It's reported as a bug, with a
+traceback, unless the handler turns it into a `JobException`.
 
 The whole handler:
 [the mounted checksum lambda](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-mounted/src/calculate_checksum_mounted/handler.py).
@@ -169,15 +181,11 @@ def read_content(ctx: JobContext[TaskConfig], file_id: str) -> bytes:
   environment, to `"false"` when its administrator turned the verification
   of certificates off. Pass it on to `verify`, as above.
 - **The `except` turns a failed request into a `JobException`.** The job then
-  fails with the request's message; without it, the `requests` exception
-  counts as a bug and is reported with a traceback.
+  fails with the request's message. Without it, the `requests` exception
+  counts as a bug, reported with a traceback.
 - **`requests`** is a third-party package: add it with `uv add requests`.
 
-> [!NOTE]
-> The `v3` in the URL belongs to the path of Oneprovider's REST API. It's
-> **unrelated** to the `v3` tag of the base image.
-
-Setting metadata is a `PUT` under the same base URL:
+Setting metadata is a PUT request under the same base URL:
 
 ```python
 response = requests.put(
@@ -192,7 +200,7 @@ response.raise_for_status()
 
 It goes into a `try`, like the one in `read_content`.
 
-The whole handler, which reads the content in chunks:
+The whole handler, with the content read in chunks:
 [the REST checksum lambda](https://github.com/onedata/automation-examples/blob/develop/lambdas/calculate-checksum-rest/src/calculate_checksum_rest/handler.py).
 
 ## What you get

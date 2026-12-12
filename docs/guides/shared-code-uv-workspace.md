@@ -7,8 +7,8 @@ source_modules:
   - lambda-base/templates/Dockerfile
   - lambda-base/build-lambda
 source_commits:
-  automation-examples: 5db97ec
-  lambda-base: 1585b2d
+  automation-examples: 5f8803c
+  lambda-base: 12d0556
 ---
 
 # Shared code in a uv workspace
@@ -29,9 +29,9 @@ lambda moves into a workspace later without a change to its package.
 
 ## Prerequisites
 
-A repository with one lambda, as [Single-lambda repo](single-lambda-repo.md)
-leaves it: `pyproject.toml`, `uv.lock`, `Dockerfile` and `src/` in its root,
-and `tests/` if you wrote tests as in
+A repository with one lambda, as [Single-lambda repo](single-lambda-repo.md) leaves it:
+`pyproject.toml`, `uv.lock`, `Dockerfile`, `.dockerignore`, and `src/` in its
+root, and `tests/` if you wrote tests as in
 [Testing a lambda](testing-a-lambda.md).
 
 ## 1. Move the lambda under `lambdas/`
@@ -52,10 +52,14 @@ my-lambdas/
         └── src/textstats/
 ```
 
-Move the lambda's `pyproject.toml`, `src/` and `tests/` into
-`lambdas/my-lambda/`. The `Dockerfile`, the `.dockerignore` and `uv.lock` stay
-in the root: the image is built from there, and the lock file becomes the
-workspace's and keeps the versions it pins.
+Move the lambda's `pyproject.toml`, `src/`, and `tests/` into
+`lambdas/my-lambda/`. The `Dockerfile`, the `.dockerignore`, and `uv.lock` stay
+in the root: the image is built from there. The lock file becomes the
+workspace's, and keeps the versions it pins.
+
+A second lambda is a new directory under `lambdas/`, with the `pyproject.toml`
+and the `src/` of steps 1 to 3 of [Single-lambda repo](single-lambda-repo.md),
+and without a lock file or a Dockerfile of its own.
 
 The
 [examples repository](https://github.com/onedata/automation-examples/tree/develop)
@@ -77,12 +81,18 @@ dev = ["pytest>=8"]
 addopts = "--import-mode=importlib"
 ```
 
-The development tools are declared here once, for every member, so the
-`pytest` that the lambda declared for itself can go. The pytest setting lets
-the lambdas' test files share names such as `test_handler.py`, which the
-default import mode can't tell apart. Pytest run from the root reads this
-table alone, so a setting that the lambda kept in its own `pyproject.toml`
-moves here.
+The root's tables change three things for the lambda:
+
+- **Its development tools can go.** The root declares tools such as `pytest`
+  once, for every member.
+- **Its test files may share a name such as `test_handler.py` with another
+  lambda's.** The
+  [import mode `importlib`](https://docs.pytest.org/en/9.0.x/explanation/pythonpath.html#import-modes)
+  tells them apart; the default one can't.
+- **Its own pytest settings move to the root.** pytest reads [one table](https://docs.pytest.org/en/9.0.x/reference/customize.html#finding-the-rootdir): the
+  root's for a run at the root. A run that names the lambda, or starts in its
+  directory, reads the lambda's own table if the lambda keeps one, and then
+  loses the root's import mode.
 
 ## 3. Add a shared package
 
@@ -125,10 +135,6 @@ dependencies = ["onedata-lambda-sdk>=1.0", "textstats"]
 
 Its handler then imports from `textstats` as from any installed library.
 
-A second lambda is a new directory under `lambdas/`, with the `pyproject.toml`
-and the `src/` of steps 1 to 3 of [Single-lambda repo](single-lambda-repo.md), and without a lock file
-or a Dockerfile of its own.
-
 ## 5. Lock and install the workspace
 
 ```bash
@@ -139,8 +145,8 @@ uv run pytest
 
 `uv lock` brings the `uv.lock` in the root up to date with the workspace: one
 lock file for every member, where the image build looks for it.
-`uv sync --all-packages` installs every member into one `.venv/`, editable, so a
-change to a shared package reaches the lambdas that use it at once.
+`uv sync --all-packages` installs every member into one `.venv/`, editable. A
+change to a shared package then reaches the lambdas that use it at once.
 `uv run pytest` runs the tests of every member.
 
 > [!NOTE]
@@ -150,7 +156,7 @@ change to a shared package reaches the lambdas that use it at once.
 
 ## 6. Build one lambda
 
-<sub>source: `lambda-base/build-lambda#uv_sync`</sub>
+<sub>source: `lambda-base/build-lambda#_uv_sync`</sub>
 
 The Dockerfile is the one of a single-lambda repo. The build argument
 `LAMBDA_PACKAGE` names the member to build, by the `name` of its project:
@@ -163,8 +169,8 @@ The image gets that lambda, its dependencies, and the shared packages it
 names, and nothing of the other members. A lambda that doesn't depend on
 `textstats` doesn't carry it.
 
-Without the argument the build fails, with a message about a missing entry
-point: it takes the root for the lambda, and the root has none.
+Without the argument, the build fails with a message about a missing entry
+point. It takes the root for the lambda, and finds no entry point there.
 
 The request in [step 7 of Single-lambda repo](single-lambda-repo.md#7-build-the-image) shows that the image answers.
 

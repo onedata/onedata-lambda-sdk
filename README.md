@@ -1,23 +1,25 @@
-# onedata-lambda-sdk
+# Onedata Lambda SDK
 
-The Python SDK for writing
-[Onedata automation lambdas](https://onedata.org/docs/stable/glossary/#lambda-workflows),
-which process jobs in
+`onedata-lambda-sdk` is the Python SDK for writing
+[Onedata automation lambdas](https://onedata.org/docs/stable/glossary/#lambda-workflows).
+A lambda processes the jobs of
 [automation workflows](https://onedata.org/docs/stable/glossary/#workflow).
-Onedata's glossary calls the lambda the definition alone, its schema; here
-"lambda" also takes in the handler and the image that runs it.
 You write one handler function per lambda. The SDK, with the base image it
 runs on, does everything between Oneprovider's request and that function.
+
+Onedata's glossary calls the lambda the definition alone, its schema. Here
+"lambda" also takes in the handler and the image that runs it.
 
 ## Installation
 
 A lambda is a [uv](https://docs.astral.sh/uv/) project that declares the SDK
-as a dependency. The build of the lambda's image installs it from the
-project's `uv.lock`:
+as a dependency. Add it to your project. The command also locks it in `uv.lock`:
 
 ```bash
 uv add onedata-lambda-sdk
 ```
+
+The build of the lambda's image installs the SDK from that lock.
 
 ## Example
 
@@ -37,8 +39,8 @@ The lambda's package registers `handle` as its `onedata.lambda` entry point.
 ## Documentation
 
 Start with
-[Single-lambda repo](https://github.com/onedata/onedata-lambda-sdk/blob/develop/docs/guides/single-lambda-repo.md),
-which takes you from an empty directory to a built lambda image. The
+[Single-lambda repo](https://github.com/onedata/onedata-lambda-sdk/blob/develop/docs/guides/single-lambda-repo.md).
+It takes you from an empty directory to a built lambda image. The
 [overview](https://github.com/onedata/onedata-lambda-sdk/blob/develop/docs/_overview.md)
 explains the model and lists the other guides by goal. Complete lambdas to
 copy from, each with its schema and tests, are in
