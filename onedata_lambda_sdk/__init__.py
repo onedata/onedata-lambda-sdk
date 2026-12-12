@@ -1,14 +1,7 @@
-"""
-SDK for writing Onedata Automation lambdas.
+"""The SDK for writing Onedata automation lambdas.
 
-Public surface: the handler API (`Job`, `JobContext`, `JobException`), the contract
-runtime (`run`, `per_job`), the Onedata wire/contract field types (the `Atm*` names),
-the time-series measurement builder, and the mounted-Oneclient helpers.
-
-Naming convention: `Atm*` marks the Onedata Automation *contract* -- the JSON shapes that
-cross the wire to/from the provider (`AtmFile`, `AtmException`, …). Everything the SDK adds
-purely as authoring ergonomics (`Job`, `JobContext`, `JobException`, `ResultStreamer`,
-`TimeSeriesMeasurementBuilder`, …) is SDK-local and carries no prefix.
+An `Atm` prefix marks a shape that crosses the wire to or from Oneprovider, such as
+`AtmFile`. A name without it, such as `Job`, is the SDK's own.
 """
 
 __author__ = "Rafał Widziszewski, Bartosz Walkowicz"

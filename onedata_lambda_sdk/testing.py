@@ -1,35 +1,7 @@
-"""
-Helpers for unit-testing lambda handlers without Docker, network, or the runtime.
+"""Helpers for testing lambda handlers without Docker, a network, or a deployment.
 
-Build a synthetic context and jobs, call your handler directly, then assert on both its
-return value and its side effects -- heartbeats, logs and streamed items, captured in
-memory per name:
-
-    from onedata_lambda_sdk.testing import build_job_context, build_jobs
-
-    rc = build_job_context(config={"threshold": 5})
-    results = handle(build_jobs([{"x": 1}, {"x": 2}]), rc.context)
-
-    assert results == [...]
-    assert rc.heartbeats == 2
-    assert rc.streams["stats"] == [...]
-    assert rc.logs["logs"] == [{"severity": "info", "content": {"description": "..."}}]
-
-Works for batch handlers and for `@per_job` handlers alike -- a decorated
-per-job handler already has the batch signature. To test the per-job function in
-isolation, call it with a single `build_jobs([...])[0]` and `rc.context`.
-
-For an end-to-end check through the *real* runtime, use `run_local`:
-
-    from onedata_lambda_sdk.testing import build_request, run_local
-
-    result = run_local(handle, build_request([{"x": 1}], config={"k": "v"}), out_dir=tmp_path)
-    assert result.envelope == {"resultsBatch": [...]}
-    assert result.streams["stats"] == [...]
-
-It drives `run(handler, raw)` in dev mode and returns the response envelope plus the items
-each `/out/<stream>` received -- exercising the seam the unit helpers skip (wire parsing,
-`JobContext` construction, the buffered flusher writing files, envelope assembly).
+`build_job_context` and `build_jobs` let a test call a handler directly and record what it
+streams and logs. `run_local` drives the handler through the real `run()`.
 """
 
 __author__ = "Bartosz Walkowicz"

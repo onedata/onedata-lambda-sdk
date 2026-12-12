@@ -1,10 +1,5 @@
-"""
-Streaming lambda results and measurements to `/out/<name>`.
+"""Streaming items to `/out/<name>`, such as audit log entries and measurements.
 
-Beyond the per-job results a handler returns, a lambda can append items incrementally to
-named streams (audit logs, time-series measurements, large result sets); this module
-owns that path. The runtime owns the flusher's lifecycle -- lazily started on first
-buffered use and drained-and-stopped when the handler returns (see `runtime.run`).
 Everything here is thread-safe.
 """
 

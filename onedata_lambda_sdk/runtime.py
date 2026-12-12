@@ -1,10 +1,6 @@
-"""
-The lambda runtime contract: `run()` -- the single entry point the base image's
-bootstrap calls (`from onedata_lambda_sdk import run; run(handler, raw)`).
+"""The lambda runtime: `run()`, which the base image's bootstrap calls with each request.
 
-The logic is migrated from the v2 base `index.py` (which ran as a fresh process per
-request); here it lives in the SDK and is driven in-process. The `@per_job` adapter that
-produces a batch handler for `run()` lives in `perjob`.
+It does everything between the raw request and the handler, and builds the response.
 """
 
 __author__ = "Bartosz Walkowicz"

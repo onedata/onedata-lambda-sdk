@@ -1,10 +1,6 @@
-"""
-Audit logging for lambdas: `Logger`.
+"""Audit logging for lambdas: `Logger`, which writes entries with a severity to a stream.
 
-A thin layer over a result stream that tags each entry with a severity and drops entries
-below the configured level. Vended by `JobContext.logger(name)`; the runtime builds it
-on the lambda's chosen log stream with the batch's `log_level` and wires it to the shared
-streaming machinery (so it inherits the streamer's thread-safety).
+It drops the entries below the batch's log level.
 """
 
 __author__ = "Bartosz Walkowicz"
