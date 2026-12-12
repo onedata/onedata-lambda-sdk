@@ -22,6 +22,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Any, Final
+from urllib.parse import urlsplit
 
 import requests
 
@@ -329,7 +330,7 @@ def _make_heartbeat_sender(
         try:
             response = requests.post(url, data={}, timeout=HEARTBEAT_TIMEOUT_SEC, verify=verify)
         except requests.RequestException as ex:
-            log("warning", f"Failed to send heartbeat: {ex}")
+            log("warning", f"Failed to send heartbeat: {_hide_url(str(ex), url)}")
             return False
 
         if response.ok:
@@ -347,6 +348,18 @@ def _make_heartbeat_sender(
         return False
 
     return send
+
+
+def _hide_url(message: str, url: str) -> str:
+    """Return `message` with the heartbeat URL, and the path it holds, as a placeholder."""
+    # The URL is a credential: its path holds the job batch's ID, and Oneprovider's
+    # callbacks ask a caller for nothing else. urllib3's errors name the path alone. The
+    # path in them may be requoted.
+    path = urlsplit(url).path
+    forms = {url, path, requests.utils.requote_uri(path)} - {"", "/"}
+    for form in sorted(forms, key=len, reverse=True):
+        message = message.replace(form, "<heartbeat URL>")
+    return message
 
 
 def _deliver_first_heartbeat(send_heartbeat: Callable[..., bool]) -> None:

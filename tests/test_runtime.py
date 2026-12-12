@@ -12,6 +12,7 @@ __license__ = "This software is released under the MIT license cited in LICENSE.
 
 import json
 import os
+import socket
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -377,6 +378,26 @@ def test_failed_heartbeat_opens_no_window(monkeypatch: pytest.MonkeyPatch) -> No
     provider.ok = True
     assert send() is True
     assert provider.posts == 3
+
+
+def test_heartbeat_that_cannot_connect_logs_the_cause_without_the_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv(ENV_DEV_MODE, raising=False)
+    with socket.socket() as probe:  # a port that nothing listens on once it closes
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    url = f"https://127.0.0.1:{port}/automation/workflow/executions/e/jobs/a-secret-batch/heartbeat"
+    ctx_wire = build_request([], heartbeat_url=url)["ctx"]
+    logged: list[str] = []
+
+    send = _make_heartbeat_sender(ctx_wire, lambda severity, message: logged.append(message))
+
+    assert send(force=True) is False
+    [message] = logged
+    assert "Failed to establish a new connection" in message
+    assert "<heartbeat URL>" in message
+    assert "a-secret-batch" not in message
 
 
 def test_redirect_sends_both_descriptors_to_the_log_and_puts_them_back(
