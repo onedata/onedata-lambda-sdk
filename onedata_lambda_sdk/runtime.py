@@ -167,9 +167,12 @@ def run(
             # Drain buffered streams/logs before responding.
             flusher.stop()
 
-            # Logged after the drain, which can still turn the response into an exception:
-            # the log must not report a success that wasn't sent.
+            # Logged after the drain and the encoding, either of which can still turn the
+            # response into an exception: the log must not report a success that wasn't sent.
             response: AtmJobBatchResponse[Any] = {"resultsBatch": results}
+            # Encoded as the bootstrap encodes it: a result that JSON can't hold (`NaN`,
+            # the infinities) fails here, where the log can still say so.
+            json.dumps(response, allow_nan=False)
             if debug_mode:
                 log("debug", f"Output: {response}")
             log("info", "Ended request processing")

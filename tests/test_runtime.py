@@ -199,6 +199,22 @@ def test_debug_mode_logs_no_success_for_a_batch_that_the_drain_failed(
     assert "Request processing failed" in log
 
 
+def test_result_that_json_cannot_hold_logs_no_success(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    @per_job
+    def handle(job: Job[Any], ctx: JobContext[Any]) -> Any:
+        return {"y": float("nan")}
+
+    result = run_local(handle, build_request([{"x": 1}]), out_dir=tmp_path)
+
+    # The bootstrap would refuse the response: the log says so instead of a success.
+    log = capsys.readouterr().err
+    assert "Out of range float values are not JSON compliant" in result.envelope["exception"]
+    assert "Ended request processing" not in log
+    assert "Request processing failed with unexpected exception" in log
+
+
 def test_debug_mode_follows_the_variable_oneprovider_sets(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
