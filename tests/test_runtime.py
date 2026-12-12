@@ -114,6 +114,46 @@ def test_buffered_item_that_cannot_be_written_fails_the_batch(tmp_path: Path) ->
     assert "is not JSON serializable" in result.envelope["exception"]
 
 
+def test_handler_failure_survives_a_drain_that_fails_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def handle(jobs: list[Job[Any]], ctx: JobContext[Any]) -> Any:
+        ctx.result_streamer("stats").stream_item({"x": 1})
+        raise JobException("the handler's own failure")
+
+    envelope = _run_without_out_dir(handle, tmp_path, monkeypatch)
+
+    # The response reports the handler's failure; the drain's goes to the log.
+    assert envelope == {"exception": "the handler's own failure"}
+    log = capsys.readouterr().err
+    assert "Writing the buffered streams failed too: can't write the stream 'stats'" in log
+
+
+def test_unexpected_handler_failure_survives_a_drain_that_fails_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def handle(jobs: list[Job[Any]], ctx: JobContext[Any]) -> Any:
+        ctx.result_streamer("stats").stream_item({"x": 1})
+        raise RuntimeError("the handler's own failure")
+
+    envelope = _run_without_out_dir(handle, tmp_path, monkeypatch)
+
+    assert "RuntimeError: the handler's own failure" in envelope["exception"]
+
+
+def _run_without_out_dir(
+    handle: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> dict[str, Any]:
+    # No `/out`: what a lambda whose schema declares no `filePipe` result gets. Not
+    # `run_local`, which reads the streams back from the directory.
+    monkeypatch.setenv(ENV_DEV_MODE, "1")
+    envelope = runtime.run(
+        handle, json.dumps(build_request([{"x": 1}])), out_dir=str(tmp_path / "out")
+    )
+    sent: dict[str, Any] = json.loads(json.dumps(envelope))
+    return sent
+
+
 def test_reopening_a_stream_in_the_other_mode_fails_the_job(tmp_path: Path) -> None:
     @per_job
     def handle(job: Job[Any], ctx: JobContext[Any]) -> Any:

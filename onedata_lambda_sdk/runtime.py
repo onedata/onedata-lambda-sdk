@@ -158,9 +158,14 @@ def run(
 
                 log("info", "Calling handler callback")
                 results = handler(jobs, job_ctx)
-            finally:
-                # Drain buffered streams/logs before responding, even on error.
-                flusher.stop()
+            except BaseException:
+                # Drained before responding, even on error. The response reports the
+                # handler's failure: a drain that fails too only adds its own to the log.
+                _drain_after_failure(flusher, log)
+                raise
+
+            # Drain buffered streams/logs before responding.
+            flusher.stop()
 
             # Logged after the drain, which can still turn the response into an exception:
             # the log must not report a success that wasn't sent.
@@ -450,6 +455,14 @@ def _build_job(item: AtmJobArgs) -> Job[Any]:
 
     args = {key: value for key, value in item.items() if key != "__meta"}
     return Job(args=args, trace_id=trace_id)
+
+
+def _drain_after_failure(flusher: StreamFlusher, log: DiagLogger) -> None:
+    """Drain the buffered streams after the handler failed, logging a write failure."""
+    try:
+        flusher.stop()
+    except Exception as error:
+        log("error", f"Writing the buffered streams failed too: {error}")
 
 
 def _get_env(name: str, default: str | None = None) -> str | None:
