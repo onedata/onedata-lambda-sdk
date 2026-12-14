@@ -6,6 +6,7 @@ source_modules:
   - onedata-lambda-sdk/onedata_lambda_sdk/job.py
   - onedata-lambda-sdk/onedata_lambda_sdk/perjob.py
   - onedata-lambda-sdk/onedata_lambda_sdk/streaming.py
+  - onedata-lambda-sdk/onedata_lambda_sdk/logging.py
   - lambda-base/index.py
   - lambda-base/build-lambda
   - op-worker/src/modules/automation/task/executor/platforms/openfaas/atm_openfaas_task_executor.erl
@@ -14,7 +15,7 @@ source_modules:
   - op-worker/src/workflow_engine/execution_state/workflow_jobs.erl
   - nats-queue-worker/main.go
 source_commits:
-  onedata-lambda-sdk: fafbea3
+  onedata-lambda-sdk: 3567b72
   lambda-base: 12d0556
   op-worker: fec9793f15
   nats-queue-worker: 81edf8c
@@ -276,9 +277,10 @@ For every handler:
   writes to stdout and stderr goes to a file inside the container,
   `/tmp/lambda.out`. The workflow doesn't show that file: to report something,
   a handler uses `ctx.logger`.
-- **The batch stays alive while the handler streams.** The SDK sends the first
-  heartbeat, and further ones as items are written to a stream. After a
-  heartbeat gets through, the SDK sends no other for a tenth of the timeout.
+- **The batch stays alive while the handler streams or logs.** The SDK sends
+  the first heartbeat. It asks for further ones as items are written to a
+  stream and as the handler logs, whatever the log level. After a heartbeat is
+  delivered, the SDK sends no other for up to a tenth of the timeout.
 
 What `@per_job` adds:
 

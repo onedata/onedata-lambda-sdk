@@ -12,7 +12,7 @@ source_modules:
   - op-worker/include/modules/automation/atm_execution.hrl
   - openfaas-lambda-result-streamer/internal/config/config.go
 source_commits:
-  onedata-lambda-sdk: fafbea3
+  onedata-lambda-sdk: 3567b72
   openfaas-lambda-result-streamer: 10ec18e
   op-worker: fec9793f15
 ---
@@ -229,6 +229,10 @@ There is a method for each severity: `debug`, `info`, `notice`, `warning`,
 the severity as an argument. An entry below the log level of the workflow
 execution is dropped. That level is chosen when the execution is scheduled,
 and arrives as `ctx.log_level`.
+
+The log level doesn't decide whether logging keeps the batch alive. A dropped
+entry asks for a heartbeat, as a written one does; see
+[Keep a long job alive](writing-a-handler.md#keep-a-long-job-alive).
 
 A logger is unbuffered, because its entries are few and worth keeping when
 the process dies.
