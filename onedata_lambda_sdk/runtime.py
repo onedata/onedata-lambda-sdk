@@ -300,7 +300,8 @@ def _make_heartbeat_sender(
     ctx_wire: AtmJobBatchRequestCtx[Any], log: DiagLogger
 ) -> Callable[..., bool]:
     """
-    Build a throttled heartbeat sender returning whether a recent heartbeat is in place.
+    Build a throttled heartbeat sender returning whether the call delivered a heartbeat or
+    found one within the throttle window.
 
     Throttled to one delivered POST per `0.1 * timeoutSeconds` (a call within that window
     is a no-op reported as success, since a fresh heartbeat already exists). A POST that
