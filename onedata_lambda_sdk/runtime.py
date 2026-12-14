@@ -56,6 +56,9 @@ LAMBDA_OUTPUT_LOG: Final[str] = "/tmp/lambda.out"
 HEARTBEAT_TIMEOUT_SEC: Final[int] = 10
 FIRST_HEARTBEAT_RETRIES: Final[int] = 10
 FIRST_HEARTBEAT_RETRY_DELAY_SEC: Final[int] = 5
+# After a failed POST, the sender posts nothing for this long: without the pause, every
+# log call, unbuffered write and flush would post again while Oneprovider is out of reach.
+HEARTBEAT_RETRY_DELAY_SEC: Final[int] = 5
 
 MOUNT_POINT_TIMEOUT_SEC: Final[int] = 120
 MOUNT_POINT_POLL_INTERVAL_SEC: Final[float] = 0.5
@@ -297,12 +300,14 @@ def _make_heartbeat_sender(
     ctx_wire: AtmJobBatchRequestCtx[Any], log: DiagLogger
 ) -> Callable[..., bool]:
     """
-    Build a throttled heartbeat sender returning whether a recent heartbeat is in place.
+    Build a throttled heartbeat sender returning whether the call delivered a heartbeat or
+    found one within the throttle window.
 
     Throttled to one delivered POST per `0.1 * timeoutSeconds` (a call within that window
     is a no-op reported as success, since a fresh heartbeat already exists). A POST that
-    fails opens no window: every later call tries again until one gets through.
-    `force=True` bypasses the throttle (used for the mandatory first heartbeat).
+    fails opens a shorter window of `HEARTBEAT_RETRY_DELAY_SEC` from its return: a call
+    within it is a no-op reported as failure, and the first call after it tries again.
+    `force=True` bypasses both windows (used for the mandatory first heartbeat).
     """
     if _is_dev_mode():
 
@@ -317,32 +322,50 @@ def _make_heartbeat_sender(
     # On unless Oneprovider turns it off: a container without the variable verifies.
     verify = _get_env(ENV_VERIFY_SSL) != "false"
     last_sent_at: float | None = None
-    # Guards last_sent_at so parallel `@per_job` workers don't tear it. The POST runs
-    # outside the lock (no serializing the network); the worst a race can do is send an
-    # extra heartbeat from each concurrent caller, which is harmless.
+    last_failed_at: float | None = None
+    # Guards last_sent_at and last_failed_at so the threads that call the sender at once
+    # (parallel `@per_job` workers, the flusher) don't tear them. The POST runs outside the
+    # lock (no serializing the network); the worst a race can do is send an extra heartbeat
+    # from each concurrent caller, which is harmless.
     lock = threading.Lock()
 
+    def note_failure() -> None:
+        # From the POST's return, not its start: a POST that timed out has spent at least
+        # HEARTBEAT_TIMEOUT_SEC, longer than the pause. A heartbeat that another caller
+        # delivered within the throttle window starts no pause: the batch is alive.
+        nonlocal last_failed_at
+        returned_at = time.monotonic()
+        with lock:
+            if last_sent_at is None or returned_at - last_sent_at >= throttle_period:
+                last_failed_at = returned_at
+
     def send(*, force: bool = False) -> bool:
-        nonlocal last_sent_at
+        nonlocal last_sent_at, last_failed_at
         now = time.monotonic()
         with lock:
             recent = last_sent_at is not None and now - last_sent_at < throttle_period
+            retry_due = last_failed_at is None or now - last_failed_at >= HEARTBEAT_RETRY_DELAY_SEC
 
         if not force and recent:
             return True
+        if not force and not retry_due:
+            return False
 
         try:
             response = requests.post(url, data={}, timeout=HEARTBEAT_TIMEOUT_SEC, verify=verify)
         except requests.RequestException as ex:
+            note_failure()
             log("warning", f"Failed to send heartbeat: {_hide_url(str(ex), url)}")
             return False
 
         if response.ok:
             with lock:
                 last_sent_at = now
+                last_failed_at = None
             log("info", "Heartbeat sent")
             return True
 
+        note_failure()
         log(
             "warning",
             f"Failed to send heartbeat due to:\n"

@@ -117,7 +117,7 @@ def test_all_severity_helpers(tmp_path: Path) -> None:
     assert [entry["severity"] for entry in _read(tmp_path)] == list(severities)
 
 
-def test_direct_logger_heartbeats_only_on_kept_writes(tmp_path: Path) -> None:
+def test_direct_logger_heartbeats_on_kept_and_dropped_entries(tmp_path: Path) -> None:
     beats = 0
 
     def heartbeat() -> None:
@@ -126,7 +126,21 @@ def test_direct_logger_heartbeats_only_on_kept_writes(tmp_path: Path) -> None:
 
     log = _logger(tmp_path, "info", heartbeat=heartbeat)
     log.info("kept")  # written -> heartbeat
-    # TODO maybe should still make heartbeat? even if log is dropped since it came lambda is alive?
-    log.debug("dropped")  # filtered out -> no write, no heartbeat
+    log.debug("dropped")  # filtered out -> no write, still a heartbeat
+
+    assert beats == 2
+    assert _read(tmp_path) == [{"severity": "info", "content": {"description": "kept"}}]
+
+
+def test_logger_heartbeats_once_per_call(tmp_path: Path) -> None:
+    beats = 0
+
+    def heartbeat() -> None:
+        nonlocal beats
+        beats += 1
+
+    log = _logger(tmp_path, "info", heartbeat=heartbeat)
+    log.stream_items([{"severity": "debug", "content": "a"}, {"severity": "info", "content": "b"}])
+    log.stream_items([])  # nothing to log -> no heartbeat
 
     assert beats == 1

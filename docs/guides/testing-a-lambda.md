@@ -5,8 +5,10 @@ source_modules:
   - onedata-lambda-sdk/onedata_lambda_sdk/job.py
   - onedata-lambda-sdk/onedata_lambda_sdk/perjob.py
   - onedata-lambda-sdk/onedata_lambda_sdk/runtime.py
+  - onedata-lambda-sdk/onedata_lambda_sdk/streaming.py
+  - onedata-lambda-sdk/onedata_lambda_sdk/logging.py
 source_commits:
-  onedata-lambda-sdk: fafbea3
+  onedata-lambda-sdk: 3567b72
 ---
 
 # Testing a lambda
@@ -105,8 +107,9 @@ The measurements are compared by their `value`, because a measurement's
 
 > [!NOTE]
 > **`rc.heartbeats` counts only the calls of `ctx.heartbeat()`**, the one
-> after each job of a `@per_job` handler included. The heartbeats that a
-> written stream asks for aren't there: a recording stream writes nothing.
+> after each job of a `@per_job` handler included. The heartbeats that the
+> real streams and loggers ask for aren't there: the recording ones ask for
+> none.
 
 `build_job_context` takes the fields of the context as keyword arguments, such
 as `config` or `oneprovider_domain`, each with a default. Its signature in

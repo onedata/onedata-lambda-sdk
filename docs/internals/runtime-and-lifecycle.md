@@ -9,7 +9,7 @@ source_modules:
   - lambda-base/slim/Dockerfile
   - op-worker/src/workflow_engine/execution_state/workflow_jobs.erl
 source_commits:
-  onedata-lambda-sdk: fafbea3
+  onedata-lambda-sdk: 3567b72
   lambda-base: 12d0556
   op-worker: fec9793f15
 ---
@@ -239,16 +239,31 @@ Oneprovider marks a batch as failed when its last heartbeat is older than
 `timeoutSeconds`. It notices at its next periodic check, not when the time
 runs out.
 
+After the first heartbeat, these ask the sender for one:
+
+- `ctx.heartbeat()`, in the handler
+- `@per_job`, after each job
+- an unbuffered write
+- the flusher, after a flush that wrote something
+- a logger call with entries
+
+A logger asks even when the log level drops its entries. Without that
+heartbeat, the level would decide whether a long job keeps its batch alive.
+
 - **The first heartbeat is mandatory.** It tells Oneprovider that the batch
   started. The runtime sends it before the handler runs, in up to 10 attempts
   that are 5 s apart. If none gets through, the request ends in the top-level
   exception "Failed to deliver first heartbeat".
-- **Later heartbeats are throttled.** Within a tenth of `timeoutSeconds` after
-  a delivered heartbeat, a call sends nothing and counts as delivered.
-- **A failed POST starts no such window.** Every later call tries again until
-  one gets through, since a heartbeat that didn't arrive is the one worth
-  repeating. With Oneprovider out of reach, each call then waits up to 10 s for
-  its request.
+- **Later heartbeats are throttled.** Within a tenth of `timeoutSeconds` from
+  the start of the call that delivered the last heartbeat, a call of the
+  sender sends nothing.
+- **A POST blocks the calling thread.** It gives up after 10 s spent
+  connecting to each of Oneprovider's addresses, or after 10 s without data.
+- **A failed POST starts a pause of 5 s.** For 5 s after the POST returns, a
+  call sends nothing. The first call after the pause tries again, since a
+  heartbeat that wasn't delivered is the one worth repeating. Without the
+  pause, each logger call, unbuffered write, and flush would wait for a POST
+  of its own while Oneprovider is out of reach.
 - **A failed POST logs a warning.** The line is `Failed to send heartbeat:` and
   the cause, or `Failed to send heartbeat due to:` with the response's code and
   content when Oneprovider answers with an error. The cause hides the heartbeat
@@ -258,15 +273,44 @@ runs out.
   `VERIFY_SSL_CERTIFICATES` is `false`. Oneprovider sets the variable with the
   others, to `false` when its administrator turned the verification off.
 
-A lock guards the time of the last delivered heartbeat, because the workers of
-a parallel `@per_job` handler call the sender at once. The POST runs outside
-the lock: the worst that a race does is one extra heartbeat from each caller.
+The pause after a failed POST has two costs:
 
-With `force`, the sender skips the throttle. It returns whether a
-fresh heartbeat exists. Only `_deliver_first_heartbeat` passes `force` and reads
-the returned flag, to know whether to try again. What the handler and the stream
-services get is narrowed to a call without arguments and without a result, so
-that `force` and the flag never reach the handler-facing API.
+- **A call in the pause sends nothing, even when Oneprovider answers again.**
+  A handler that asks in the pause can lose its batch if it then works nine
+  tenths of the timeout without asking again.
+- **A silent Oneprovider still holds a thread that keeps asking.** Each POST
+  waits out its 10 s before the pause starts. So the thread waits 10 s of
+  every 15.
+
+The flusher's thread and the workers of a parallel `@per_job` handler call the
+sender concurrently. So a lock guards the times of the last delivered heartbeat
+and of the last failed POST. The POST runs outside the lock, so that one
+caller's POST doesn't hold up the others. A caller that finds no fresh
+heartbeat while another caller's POST is under way sends one too. The extra
+heartbeat is harmless.
+
+A POST that fails within the throttle of another caller's heartbeat starts no
+pause. But the throttle counts from the start of the call that delivered. So a
+failed POST that returns right after a delivery slower than the throttle
+starts the pause. The next heartbeat then waits up to 5 s, while the delivered
+one keeps the batch alive. With a `timeoutSeconds` of 20, and so a throttle of
+2 s:
+
+| Time | What happens |
+|---|---|
+| 0 s | caller A starts a POST |
+| 1 s | caller B finds no fresh heartbeat and starts a POST |
+| 3 s | A's heartbeat is delivered, after its throttle ended at 2 s |
+| 3.1 s | B's POST fails and starts the pause |
+| 3.1 s to 8.1 s | calls send nothing |
+| 8.1 s | the next call posts |
+
+`force` makes the sender skip the throttle and the pause. Only
+`_deliver_first_heartbeat` passes `force`. It reads the returned flag, whether
+the POST delivered the heartbeat, to know whether to try again. What the
+handler and the stream services get is narrowed to a call without arguments
+and without a result, so that `force` and the flag never reach the
+handler-facing API.
 
 ## The handler call (step 6)
 

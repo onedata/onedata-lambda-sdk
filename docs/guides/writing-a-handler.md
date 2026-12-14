@@ -5,11 +5,13 @@ source_modules:
   - onedata-lambda-sdk/onedata_lambda_sdk/perjob.py
   - onedata-lambda-sdk/onedata_lambda_sdk/runtime.py
   - onedata-lambda-sdk/onedata_lambda_sdk/types.py
+  - onedata-lambda-sdk/onedata_lambda_sdk/streaming.py
+  - onedata-lambda-sdk/onedata_lambda_sdk/logging.py
   - op-worker/src/modules/automation/task/handlers/atm_task_execution_job_handler.erl
   - op-worker/src/modules/automation/workflow/lane/atm_lane_execution_status.erl
   - ctool/src/automation/workflow_schema/atm_lane_schema.erl
 source_commits:
-  onedata-lambda-sdk: fafbea3
+  onedata-lambda-sdk: 3567b72
   op-worker: fec9793f15
   ctool: 66abeef0
 ---
@@ -233,14 +235,20 @@ in the handler would repeat the failure in every job.
 ## Keep a long job alive
 
 <sub>source:
-`onedata-lambda-sdk/onedata_lambda_sdk/runtime.py#_make_heartbeat_sender`</sub>
+`onedata-lambda-sdk/onedata_lambda_sdk/runtime.py#_make_heartbeat_sender`,
+`onedata-lambda-sdk/onedata_lambda_sdk/logging.py#Logger.stream_items`</sub>
 
 Call `ctx.heartbeat()` yourself wherever the handler can work for nine tenths of
-`ctx.timeout_seconds` without the SDK asking for a heartbeat. The SDK sends the
-first heartbeat, and asks for one after each job of a `@per_job` handler and
-when items are written to a stream. The limit is nine tenths because within a
-tenth of the timeout after a delivered heartbeat, asking for another sends
-nothing.
+`ctx.timeout_seconds` without the SDK asking for a heartbeat. The limit is nine
+tenths because asking for another heartbeat sends nothing for up to a tenth
+of the timeout after a delivered one. For the same reason, calling
+`ctx.heartbeat()` often costs nothing.
+
+The SDK sends the first heartbeat, and asks for one:
+
+- after each job of a `@per_job` handler
+- when items are written to a stream
+- when the handler logs, whatever the log level
 
 From the first heartbeat on, Oneprovider fails a batch that sends none for
 longer than `ctx.timeout_seconds`, 30 minutes unless the administrator of
@@ -255,8 +263,6 @@ def handle(jobs: list[Job[JobArgs]], ctx: JobContext[TaskConfig]) -> list[JobRes
         ctx.heartbeat()
     return results
 ```
-
-Calling `ctx.heartbeat()` often costs nothing, for the same reason.
 
 ## Run jobs in parallel
 

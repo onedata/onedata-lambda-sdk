@@ -62,8 +62,16 @@ class Logger(ResultStreamer[AtmObject]):
         self._threshold = LOG_LEVELS[normalize_severity(log_level)]
 
     def stream_items(self, items: Iterable[AtmObject]) -> None:
-        kept = [item for item in items if LOG_LEVELS[self._severity_of(item)] <= self._threshold]
-        super().stream_items(kept)
+        materialized = list(items)
+        kept = [
+            item for item in materialized if LOG_LEVELS[self._severity_of(item)] <= self._threshold
+        ]
+        if kept:
+            super().stream_items(kept)
+        elif materialized:
+            # A dropped entry writes nothing, but the handler is still at work. Without this
+            # heartbeat, the log level would decide whether a long job's batch times out.
+            self._heartbeat()
 
     @staticmethod
     def _severity_of(item: AtmObject) -> str:
