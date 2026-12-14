@@ -14,6 +14,7 @@ import json
 import os
 import socket
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -29,6 +30,8 @@ from onedata_lambda_sdk.runtime import (
     ENV_ONECLIENT_MOUNTED,
     ENV_VERIFY_SSL,
     FIRST_HEARTBEAT_RETRIES,
+    HEARTBEAT_RETRY_DELAY_SEC,
+    HEARTBEAT_TIMEOUT_SEC,
     _await_oneclient_mount,
     _build_job,
     _deliver_first_heartbeat,
@@ -382,6 +385,9 @@ class _Provider:
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.posts = 0
         self.ok = True
+        self.error: Exception | None = None  # raised by the POST in place of a response
+        self.post_takes = 0.0  # how far the clock moves while a POST runs
+        self.meanwhile: Callable[[], None] | None = None  # runs once, inside the next POST
         self.now = 1000.0
         monkeypatch.delenv(ENV_DEV_MODE, raising=False)
         monkeypatch.setattr(runtime.requests, "post", self._post)
@@ -389,10 +395,27 @@ class _Provider:
 
     def _post(self, url: str, **kwargs: Any) -> Any:
         self.posts += 1
-        return SimpleNamespace(ok=self.ok, status_code=200 if self.ok else 503, content=b"")
+        self.now += self.post_takes
+        ok, error = self.ok, self.error  # this POST's outcome, whatever `meanwhile` changes
+        if self.meanwhile is not None:
+            meanwhile, self.meanwhile = self.meanwhile, None
+            meanwhile()
+        if error is not None:
+            raise error
+        return SimpleNamespace(ok=ok, status_code=200 if ok else 503, content=b"")
 
-    def sender(self) -> Any:
-        ctx_wire = build_request([], timeout_seconds=100)["ctx"]  # a window of 10 s
+    def fail(self, how: str) -> None:
+        if how == "status":
+            self.ok = False
+        else:
+            self.error = runtime.requests.ConnectionError("refused")
+
+    def recover(self) -> None:
+        self.ok = True
+        self.error = None
+
+    def sender(self, timeout_seconds: int = 100) -> Any:  # the default: a window of 10 s
+        ctx_wire = build_request([], timeout_seconds=timeout_seconds)["ctx"]
         return _make_heartbeat_sender(ctx_wire, lambda severity, message: None)
 
 
@@ -422,16 +445,84 @@ def test_forced_heartbeat_skips_the_window(monkeypatch: pytest.MonkeyPatch) -> N
     assert provider.posts == 2
 
 
-def test_failed_heartbeat_opens_no_window(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("how", ["status", "connection"])
+def test_failed_heartbeat_opens_a_retry_window(monkeypatch: pytest.MonkeyPatch, how: str) -> None:
     provider = _Provider(monkeypatch)
     send = provider.sender()
 
-    provider.ok = False
+    provider.fail(how)
     assert send() is False
-    assert send() is False  # tried again at once
+    provider.now += HEARTBEAT_RETRY_DELAY_SEC - 1
+    assert send() is False  # within the retry window: nothing sent
+    assert provider.posts == 1
+
+    provider.now += 1
+    assert send() is False  # tried again
     assert provider.posts == 2
 
-    provider.ok = True
+    provider.recover()
+    provider.now += HEARTBEAT_RETRY_DELAY_SEC
+    assert send() is True
+    assert provider.posts == 3
+
+
+@pytest.mark.parametrize("how", ["status", "connection"])
+def test_retry_window_starts_when_the_failed_post_returns(
+    monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    provider = _Provider(monkeypatch)
+    send = provider.sender()
+
+    provider.fail(how)
+    provider.post_takes = HEARTBEAT_TIMEOUT_SEC  # a POST that runs into its timeout
+    send()
+
+    assert send() is False  # right after the slow failure: nothing sent
+    assert provider.posts == 1
+
+
+def test_failure_beside_a_delivered_heartbeat_opens_no_retry_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = _Provider(monkeypatch)
+    send = provider.sender(timeout_seconds=20)  # a window of 2 s, shorter than the retry's
+
+    def other_worker() -> None:  # its heartbeat gets through while the failing POST runs
+        provider.recover()
+        assert send() is True
+
+    provider.fail("status")
+    provider.meanwhile = other_worker
+    assert send() is False
+    provider.now += 2  # past the delivered heartbeat's window
+
+    assert send() is True
+    assert provider.posts == 3
+
+
+def test_forced_heartbeat_skips_the_retry_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider = _Provider(monkeypatch)
+    send = provider.sender()
+
+    provider.fail("status")
+    send()
+    provider.recover()
+
+    assert send(force=True) is True
+    assert provider.posts == 2
+
+
+def test_delivered_heartbeat_closes_the_retry_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider = _Provider(monkeypatch)
+    send = provider.sender(timeout_seconds=20)  # a window of 2 s, shorter than the retry's
+
+    provider.fail("status")
+    send()
+    provider.recover()
+    provider.now += 1
+    send(force=True)  # delivered, as the first heartbeat's retries are
+    provider.now += 2  # past the 2 s window, within the failure's retry window
+
     assert send() is True
     assert provider.posts == 3
 
